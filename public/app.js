@@ -5,6 +5,7 @@ import { conversationUsage, isStaleObservation, latestModels, reconcileSelection
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
+import { connectedTerminal, terminalCards } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
 
@@ -84,6 +85,7 @@ const state = {
   scrollingToLatest: false,
   scrollToLatestTimer: null,
   followInstanceId: "",
+  selectedTerminals: new Map(),
   directFollowInstanceId: initialRoute.sessionId && !notificationRoute ? initialRoute.instanceId : "",
   pendingTuiSelection: null,
   expandedParts: new Set(),
@@ -272,7 +274,9 @@ function rootSessionsFor(instanceId) {
 }
 
 function connectedTui(instance) {
-  return instance?.tui?.connected ? instance.tui : null
+  const terminal = connectedTerminal(instance, instance?.terminalId || state.selectedTerminals.get(instance?.id), state.routeInstanceId === instance?.id ? state.routeSessionId : "")
+  if (terminal) state.selectedTerminals.set(instance.id, terminal.instanceNonce)
+  return terminal
 }
 
 function isSessionInTui(instance, sessionId) {
@@ -908,7 +912,7 @@ function renderPermissionCard(permission) {
 function projectLabel(instance) {
   const project = instance?.project
   if (typeof project === "string") return project
-  return project?.name || project?.worktree || project?.id || instance?.path?.directory || instance?.path?.worktree || ""
+  return project?.name || instance?.path?.directory || project?.directory || project?.worktree || project?.id || ""
 }
 
 function agentPath(instance) {
@@ -961,7 +965,7 @@ function renderAgentSummary(instances) {
   const currentIndex = blocked.findIndex(({ instance, session }) => routeMatches(instance.id, session.id))
   const nextBlocked = blocked[currentIndex >= 0 ? (currentIndex + 1) % blocked.length : 0]
   const alert = nextBlocked
-    ? `<button type="button" class="agent-alert blocked" data-open-session="${esc(nextBlocked.session.id)}" data-instance-id="${esc(nextBlocked.instance.id)}" aria-label="Open next blocked session: ${esc(titleFor(nextBlocked.session))}" title="Open next blocked session"><i aria-hidden="true"></i><strong>${counts.blocked} blocked</strong></button>`
+    ? `<button type="button" class="agent-alert blocked" data-open-session="${esc(nextBlocked.session.id)}" data-instance-id="${esc(nextBlocked.instance.id)}" data-terminal-id="${esc(nextBlocked.instance.terminalId || "")}" aria-label="Open next blocked session: ${esc(titleFor(nextBlocked.session))}" title="Open next blocked session"><i aria-hidden="true"></i><strong>${counts.blocked} blocked</strong></button>`
     : ""
   return `<button type="button" class="agent-summary" data-open-agents aria-label="Open instances. ${esc(summaryLabel)}">${countsHtml}</button>${alert}`
 }
@@ -981,7 +985,7 @@ function sortedAgentItems(instances) {
     return {
       instance,
       session,
-      id: instance.id,
+      id: `${instance.id}:${instance.terminalId || ""}`,
       path: agentPath(instance),
       updated: session?.time?.updated || session?.time?.created || 0,
       status: status.className,
@@ -994,9 +998,9 @@ function renderAgentList(instances) {
   if (!instances.length) return `<div class="empty">No OpenCode instances found.</div>`
   return `${renderAgentSort()}<div class="agent-list">${sortedAgentItems(instances).map((item) => {
     const { instance, session, statusDetails: status } = item
-    const details = projectLabel(instance) || instance.serviceName || instanceTitle(instance)
+    const details = [projectLabel(instance) || instance.serviceName || instanceTitle(instance), instance.terminalLabel].filter(Boolean).join(" · ")
     const openable = session && instance.connected
-    return `<button class="agent-card" ${openable ? `data-open-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}"` : "disabled"}>
+    return `<button class="agent-card" ${openable ? `data-open-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}" data-terminal-id="${esc(instance.terminalId || "")}"` : "disabled"}>
       <span class="agent-main">
         <span class="agent-title">${esc(session ? titleFor(session) : "No active session")}</span>
         <span class="agent-subtitle">${esc(details)}</span>
@@ -1672,8 +1676,9 @@ function updateAgentNavigation() {
     counts.idle ? `${counts.idle} idle` : "",
     counts.offline ? `${counts.offline} offline` : "",
   ].filter(Boolean).join(" · ") || "No instances"
-  const radarHtml = renderAgentSummary(instances)
-  const drawerHtml = renderAgentList(instances)
+  const cards = terminalCards(instances, state.snapshot.sessions)
+  const radarHtml = renderAgentSummary(cards)
+  const drawerHtml = renderAgentList(cards)
   const key = `${radarHtml}\n${drawerHtml}`
   if (state.renderedAgentNavigation !== key) {
     radar.innerHTML = radarHtml
@@ -2331,12 +2336,9 @@ app.addEventListener("pointercancel", (event) => {
   if (agentSwipe?.pointerId === event.pointerId) finishAgentSwipe(agentSwipe.mode === "close")
 })
 
-async function selectAndNavigate(instanceId, sessionId) {
+async function selectAndNavigate(instanceId, sessionId, terminalId = "") {
   if (!instanceId || !sessionId || state.switchingSessionId || state.creatingSession) return
-  if (routeMatches(instanceId, sessionId)) {
-    setSessionsOpen(false)
-    return
-  }
+  if (terminalId) state.selectedTerminals.set(instanceId, terminalId)
   const instance = instanceFor(instanceId)
   const tui = connectedTui(instance)
   const selection = tui && !isSessionInTui(instance, sessionId) ? { instanceId, sessionId } : null
@@ -2346,9 +2348,9 @@ async function selectAndNavigate(instanceId, sessionId) {
   state.switchingSessionId = sessionId
   updateSessionsView()
   try {
-    if (selection) await api(sessionApiPath(instanceId, sessionId, "select"), { method: "POST" })
+    if (selection) await api(sessionApiPath(instanceId, sessionId, "select"), { method: "POST", body: JSON.stringify({ terminalId: tui.instanceNonce }) })
     setSessionsOpen(false)
-    navigateTo(instanceId, sessionId)
+    if (!navigateTo(instanceId, sessionId)) render()
   } catch (error) {
     if (state.pendingTuiSelection === selection) state.pendingTuiSelection = null
     state.followInstanceId = ""
@@ -2369,7 +2371,7 @@ async function createAndOpenSession() {
   try {
     const session = await api(`/api/instances/${encodeURIComponent(instanceId)}/sessions`, {
       method: "POST",
-      body: JSON.stringify({ directory: current.directory || "" }),
+      body: JSON.stringify({ directory: current.directory || "", terminalId: connectedTui(instanceFor(instanceId))?.instanceNonce || "" }),
     })
     state.snapshot.sessions = [
       { ...session, instanceId },
@@ -2651,7 +2653,7 @@ app.addEventListener("click", async (event) => {
     const instanceId = target.dataset.instanceId
     const sessionId = target.dataset.openSession
     setAgentDrawerOpen(false)
-    await selectAndNavigate(instanceId, sessionId)
+    await selectAndNavigate(instanceId, sessionId, target.dataset.terminalId || "")
     return
   }
   if (target.hasAttribute("data-scroll-latest")) {

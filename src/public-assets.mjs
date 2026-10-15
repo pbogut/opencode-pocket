@@ -11,6 +11,7 @@ import permissionState from "../public/permission-state.js" with { type: "file" 
 import quickMessageState from "../public/quick-message-state.js" with { type: "file" }
 import serviceWorker from "../public/sw.js" with { type: "file" }
 import styles from "../public/styles.css" with { type: "file" }
+import terminalState from "../public/terminal-state.js" with { type: "file" }
 
 export const publicAssets = new Map([
   ["agent-sort.js", agentSort],
@@ -25,5 +26,6 @@ export const publicAssets = new Map([
   ["permission-state.js", permissionState],
   ["quick-message-state.js", quickMessageState],
   ["styles.css", styles],
+  ["terminal-state.js", terminalState],
   ["sw.js", serviceWorker],
 ])
