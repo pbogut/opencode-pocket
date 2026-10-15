@@ -1,105 +1,63 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { normalizeEvent, OpenCodeBridge, queryWithDirectory, requestId, sessionId } from "../src/opencode.mjs"
+import { normalizeEvent, OpenCodeBridge, queryWithDirectory } from "../src/opencode.mjs"
 
 test("directory routing preserves existing query params", () => {
-  assert.equal(queryWithDirectory("/session/abc/message?limit=20", "/tmp/project"), "/session/abc/message?limit=20&directory=%2Ftmp%2Fproject")
+  assert.equal(queryWithDirectory("/api/session?limit=20", "/tmp/project"), "/api/session?limit=20&directory=%2Ftmp%2Fproject")
 })
 
-test("question event is normalized across request id naming", () => {
-  const event = normalizeEvent({
-    type: "question.asked",
-    properties: { requestID: "que_1", sessionID: "ses_1", questions: [{ question: "Pick" }] },
-  })
-  assert.equal(event.requestId, "que_1")
-  assert.equal(event.sessionId, "ses_1")
-  assert.equal(event.type, "question.asked")
-})
-
-test("v2-shaped permission event is accepted", () => {
-  const event = normalizeEvent({ type: "permission.asked", data: { id: "per_1", sessionID: "ses_2", title: "bash" } })
+test("forms and permission events expose request and session identities", () => {
+  const form = { id: "frm_1", sessionID: "ses_1", title: "Pick", fields: [] }
+  assert.equal(normalizeEvent({ type: "form.created", data: { form } }).request, form)
+  const event = normalizeEvent({ id: "per_1", type: "permission.asked", data: { sessionID: "ses_1", action: "bash", resources: ["pwd"] } })
   assert.equal(event.requestId, "per_1")
-  assert.equal(event.sessionId, "ses_2")
+  assert.equal(event.sessionId, "ses_1")
+  assert.equal(event.request.permission, "bash")
+  assert.deepEqual(event.request.patterns, ["pwd"])
 })
 
-test("message part can derive session from part", () => {
-  const event = normalizeEvent({ type: "message.part.updated", properties: { part: { sessionID: "ses_3", messageID: "msg_1", type: "text", text: "hi" } } })
-  assert.equal(event.type, "message.part")
-  assert.equal(event.sessionId, "ses_3")
-})
-
-test("session lifecycle events expose complete session metadata", () => {
-  const info = { id: "ses_4", title: "Updated title" }
-  const event = normalizeEvent({ type: "session.updated", properties: { sessionID: "ses_4", info } })
-  assert.equal(event.type, "session.updated")
-  assert.equal(event.sessionId, "ses_4")
-  assert.equal(event.session, info)
-})
-
-test("id helpers accept common spellings", () => {
-  assert.equal(requestId({ id: "x" }), "x")
-  assert.equal(requestId({ requestID: "y" }), "y")
-  assert.equal(sessionId({ sessionId: "s" }), "s")
-})
-
-test("busy to idle emits one completion event", () => {
-  const bridge = new OpenCodeBridge({})
-  const events = []
-  bridge.on("event", (event) => events.push(event))
-
-  bridge.handleEvent({ type: "session.status", properties: { sessionID: "ses_1", status: { type: "busy" } } })
-  bridge.handleEvent({ type: "session.idle", properties: { sessionID: "ses_1" } })
-  bridge.handleEvent({ type: "session.idle", properties: { sessionID: "ses_1" } })
-
-  const completed = events.filter((event) => event.type === "session.completed")
-  assert.equal(completed.length, 1)
-  assert.equal(completed[0].sessionId, "ses_1")
-  assert.equal(completed[0].previousStatus.type, "busy")
-})
-
-test("session errors suppress completion", () => {
-  const bridge = new OpenCodeBridge({})
-  const events = []
-  bridge.on("event", (event) => events.push(event))
-
-  bridge.handleEvent({ type: "session.status", properties: { sessionID: "ses_1", status: { type: "busy" } } })
-  bridge.handleEvent({ type: "session.error", properties: { sessionID: "ses_1", error: { message: "failed" } } })
-  bridge.handleEvent({ type: "session.idle", properties: { sessionID: "ses_1" } })
-
-  assert.equal(events.some((event) => event.type === "session.completed"), false)
+test("execution outcomes emit completion only on success", () => {
+  for (const outcome of ["succeeded", "failed", "interrupted"]) {
+    const bridge = new OpenCodeBridge({})
+    bridge.sessions.set("ses_1", { id: "ses_1" })
+    const events = []
+    bridge.on("event", (event) => events.push(event))
+    bridge.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_1" } })
+    bridge.handleEvent({ type: `session.execution.${outcome}`, data: { sessionID: "ses_1" } })
+    bridge.handleEvent({ type: `session.execution.${outcome}`, data: { sessionID: "ses_1" } })
+    assert.equal(events.filter((event) => event.type === "session.completed").length, outcome === "succeeded" ? 1 : 0)
+  }
 })
 
 test("state-changing events publish updated state before the event", () => {
   const bridge = new OpenCodeBridge({})
   bridge.sessions.set("ses_1", { id: "ses_1" })
   const order = []
-  bridge.on("state", (state) => {
-    order.push("state")
-    assert.equal(state.questions[0]?.id, "que_1")
-  })
+  bridge.on("state", (state) => { order.push("state"); assert.equal(state.questions[0]?.id, "frm_1") })
   bridge.on("event", () => order.push("event"))
-
-  bridge.handleEvent({
-    type: "question.asked",
-    properties: { id: "que_1", sessionID: "ses_1", questions: [{ question: "Pick" }] },
-  })
-
+  bridge.handleEvent({ type: "form.created", data: { form: { id: "frm_1", sessionID: "ses_1", fields: [] } } })
   assert.deepEqual(order, ["state", "event"])
 })
 
-test("message events do not publish unchanged state snapshots", () => {
+test("stream fragments refresh conversations without republishing unchanged state", () => {
   const bridge = new OpenCodeBridge({})
   bridge.sessions.set("ses_1", { id: "ses_1" })
-  let stateEvents = 0
-  let agentEvents = 0
-  bridge.on("state", () => { stateEvents += 1 })
-  bridge.on("event", () => { agentEvents += 1 })
+  let states = 0
+  let messages = 0
+  bridge.on("state", () => states++)
+  bridge.on("event", (event) => { if (event.type === "message.updated") messages++ })
+  bridge.handleEvent({ type: "session.text.delta", data: { sessionID: "ses_1", delta: "hello" } })
+  assert.equal(states, 0)
+  assert.equal(messages, 1)
+})
 
-  bridge.handleEvent({
-    type: "message.part.delta",
-    properties: { part: { sessionID: "ses_1", messageID: "msg_1", type: "text" }, delta: "hi" },
-  })
-
-  assert.equal(stateEvents, 0)
-  assert.equal(agentEvents, 1)
+test("session collection follows cursors without retaining first-page ordering", async () => {
+  const bridge = new OpenCodeBridge({})
+  const paths = []
+  bridge.request = async (path) => {
+    paths.push(path)
+    return paths.length === 1 ? { data: [{ id: "a" }], cursor: { next: "opaque" } } : { data: [{ id: "b" }], cursor: {} }
+  }
+  assert.deepEqual(await bridge.pages("/api/session?order=desc"), [{ id: "a" }, { id: "b" }])
+  assert.equal(paths[1], "/api/session?cursor=opaque")
 })

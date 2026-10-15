@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events"
+import { conversationMessages } from "./opencode-message.mjs"
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -10,10 +11,7 @@ export function queryWithDirectory(path, directory) {
 }
 
 export function eventPayload(event) {
-  if (!event || typeof event !== "object") return {}
-  if (event.properties && typeof event.properties === "object") return event.properties
-  if (event.data && typeof event.data === "object") return event.data
-  return {}
+  return event?.data && typeof event.data === "object" ? event.data : {}
 }
 
 export function requestId(value) {
@@ -29,47 +27,51 @@ export function sessionId(value) {
 export function normalizeEvent(event) {
   const type = event?.type || "unknown"
   const data = eventPayload(event)
-  const sid = sessionId(data) || sessionId(data.part)
+  const sid = sessionId(data) || sessionId(data.form)
 
-  if (type === "question.asked") {
-    return { type: "question.asked", sessionId: sid, request: data, requestId: requestId(data), raw: event }
+  if (type === "form.created") return { type: "question.asked", sessionId: sid, request: data.form, requestId: data.form.id, raw: event }
+  if (type === "form.replied" || type === "form.cancelled") return {
+    type: type === "form.replied" ? "question.replied" : "question.rejected", sessionId: sid, requestId: data.id, raw: event,
   }
-  if (type === "question.replied" || type === "question.rejected") {
-    return { type, sessionId: sid, requestId: requestId(data), raw: event }
+  if (type === "permission.asked") return {
+    type, sessionId: sid, requestId: event.id,
+    request: permissionRequest({ ...data, id: event.id }), raw: event,
   }
-  if (type === "permission.asked" || type === "permission.updated") {
-    return { type: "permission.asked", sessionId: sid, request: data, requestId: requestId(data), raw: event }
+  if (type === "session.execution.started" || type === "session.retry.scheduled") return {
+    type: "session.status", sessionId: sid,
+    status: type === "session.retry.scheduled" ? { type: "retry", attempt: data.attempt, next: data.at, message: data.error?.message } : { type: "busy" }, raw: event,
   }
+  if (["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"].includes(type)) return {
+    type: "session.status", sessionId: sid, status: { type: "idle" },
+    failed: type !== "session.execution.succeeded", raw: event,
+  }
+  if (["session.renamed", "session.moved", "session.agent.selected", "session.model.selected", "session.usage.updated"].includes(type)) return {
+    type: "session.updated", sessionId: sid, raw: event,
+  }
+  if (sid && type.startsWith("session.") && !["session.created", "session.deleted"].includes(type)) return {
+    type: type === "session.step.ended" && data.files?.length ? "message.part" : "message.updated",
+    sessionId: sid, part: { type: "patch", files: data.files }, raw: event,
+  }
+
   if (type === "permission.replied") {
     return { type, sessionId: sid, requestId: requestId(data), raw: event }
   }
-  if (type === "session.status") {
-    return { type, sessionId: sid, status: data.status || data, raw: event }
-  }
-  if (type === "session.idle") {
-    return { type: "session.status", sessionId: sid, status: { type: "idle" }, raw: event }
-  }
-  if (type === "session.error") {
-    return { type, sessionId: sid, error: data.error || data, raw: event }
-  }
-  if (type === "session.created" || type === "session.updated" || type === "session.deleted") {
-    const session = data.info && typeof data.info === "object" ? data.info : null
-    return { type, sessionId: sid || session?.id || "", session, raw: event }
-  }
-  if (type === "message.part.updated" || type === "message.part.delta") {
-    return {
-      type: "message.part",
-      sessionId: sid,
-      messageId: data.part?.messageID || data.messageID || "",
-      part: data.part || data,
-      delta: data.delta || "",
-      raw: event,
-    }
-  }
-  if (type === "message.updated") {
-    return { type, sessionId: sid || data.info?.sessionID || "", message: data, raw: event }
-  }
   return { type, sessionId: sid, data, raw: event }
+}
+
+function permissionRequest(request) {
+  return { ...request, permission: request.action, patterns: request.resources, always: request.save || [] }
+}
+
+function sessionInfo(session) {
+  return { ...session, directory: session.location?.directory || "" }
+}
+
+function queryWithLocation(path, directory) {
+  if (!directory) return path
+  const url = new URL(path, "http://local.invalid")
+  url.searchParams.set("location[directory]", directory)
+  return `${url.pathname}${url.search}`
 }
 
 export async function* parseSSE(body) {
@@ -112,6 +114,7 @@ export class OpenCodeBridge extends EventEmitter {
     this.connected = false
     this.lastError = null
     this.lastEventAt = 0
+    this.sessionRefreshes = new Map()
   }
 
   authHeaders() {
@@ -146,13 +149,24 @@ export class OpenCodeBridge extends EventEmitter {
     return session?.directory || session?.path?.cwd || this.config.openCodeDirectory || ""
   }
 
-  pathForSession(path, sid) {
-    return queryWithDirectory(path, this.directoryForSession(sid))
+  async pages(path, limit = Infinity) {
+    const result = []
+    let cursor
+    do {
+      const url = new URL(path, "http://local.invalid")
+      if (cursor) { url.searchParams.delete("order"); url.searchParams.set("cursor", cursor) }
+      const page = await this.request(`${url.pathname}${url.search}`)
+      if (!Array.isArray(page?.data)) throw new Error("OpenCode returned an invalid collection")
+      result.push(...page.data)
+      cursor = page.cursor?.next
+    } while (cursor && result.length < limit)
+    return result.slice(0, limit)
   }
 
   async health() {
     try {
-      const data = await this.request("/global/health")
+      const data = await this.request("/api/info")
+      if (!/^2\./.test(data?.version || "")) throw new Error("Pocket requires OpenCode 2.0 or newer in the 2.x series")
       return { ok: true, data }
     } catch (error) {
       return { ok: false, error: String(error.message || error) }
@@ -161,19 +175,18 @@ export class OpenCodeBridge extends EventEmitter {
 
   async refresh() {
     const directory = this.config.openCodeDirectory
-    const sessionPath = queryWithDirectory("/session", directory)
-    const statusPath = queryWithDirectory("/session/status", directory)
+    const sessionPath = queryWithDirectory("/api/session?limit=200", directory)
     const [sessions, statuses] = await Promise.all([
-      this.request(sessionPath),
-      this.request(statusPath).catch(() => ({})),
+      this.pages(sessionPath),
+      this.request("/api/session/active"),
     ])
 
     this.sessions.clear()
-    for (const item of Array.isArray(sessions) ? sessions : []) if (item?.id) this.sessions.set(item.id, item)
+    for (const item of sessions) if (item?.id) this.sessions.set(item.id, sessionInfo(item))
     this.statuses.clear()
-    for (const [sid, status] of Object.entries(statuses || {})) this.statuses.set(sid, status)
+    for (const sid of Object.keys(statuses?.data || {})) this.statuses.set(sid, { type: "busy" })
 
-    await this.refreshPending().catch(() => {})
+    await this.refreshPending()
     this.emitState()
   }
 
@@ -187,13 +200,14 @@ export class OpenCodeBridge extends EventEmitter {
     const questions = new Map()
     const permissions = new Map()
     for (const directory of directories) {
-      const q = await this.request(queryWithDirectory("/question", directory)).catch(() => [])
-      for (const item of Array.isArray(q) ? q : []) {
+      const q = await this.request(queryWithLocation("/api/form", directory))
+      for (const item of q.data || []) {
         const id = requestId(item)
         if (id) questions.set(id, item)
       }
-      const p = await this.request(queryWithDirectory("/permission", directory)).catch(() => [])
-      for (const item of Array.isArray(p) ? p : []) {
+      const p = await this.request(queryWithLocation("/api/permission/request", directory))
+      for (const raw of p.data || []) {
+        const item = permissionRequest(raw)
         const id = requestId(item)
         if (id) permissions.set(id, item)
       }
@@ -241,14 +255,14 @@ export class OpenCodeBridge extends EventEmitter {
     let stateChanged = false
     if (event.sessionId && !this.sessions.has(event.sessionId) && !sessionLifecycle) {
       // Session metadata is authoritative and cheap enough to refresh when a previously unseen session appears.
-      this.refresh().catch(() => {})
+      this.refreshSession(event.sessionId).catch(() => {})
     }
 
     if ((event.type === "session.created" || event.type === "session.updated") && event.session?.id) {
       this.sessions.set(event.session.id, event.session)
       stateChanged = true
     } else if (event.type === "session.created" || event.type === "session.updated") {
-      this.refresh().catch(() => {})
+      this.refreshSession(event.sessionId).catch(() => {})
     } else if (event.type === "session.deleted" && event.sessionId) {
       this.sessions.delete(event.sessionId)
       this.statuses.delete(event.sessionId)
@@ -269,6 +283,7 @@ export class OpenCodeBridge extends EventEmitter {
       this.permissions.delete(event.requestId)
       stateChanged = true
     } else if (event.type === "session.status" && event.sessionId) {
+      if (event.failed) this.suppressedCompletions.add(event.sessionId)
       if (event.status?.type === "idle") this.statuses.delete(event.sessionId)
       else {
         if (!previousStatus && ["busy", "retry"].includes(event.status?.type)) this.suppressedCompletions.delete(event.sessionId)
@@ -293,9 +308,26 @@ export class OpenCodeBridge extends EventEmitter {
     }
   }
 
+  async refreshSession(sid) {
+    if (!sid || this.sessionRefreshes.has(sid)) return this.sessionRefreshes.get(sid)
+    const pending = this.request(`/api/session/${encodeURIComponent(sid)}`).then((response) => {
+      if (response?.data?.id) {
+        this.sessions.set(sid, sessionInfo(response.data))
+        this.emitState()
+      }
+    }).finally(() => this.sessionRefreshes.delete(sid))
+    this.sessionRefreshes.set(sid, pending)
+    return pending
+  }
+
   async start() {
     if (this.running) return
     this.running = true
+    const health = await this.health()
+    if (!health.ok) {
+      this.lastError = health.error
+      this.emitState()
+    }
     await this.refresh().catch((error) => {
       this.lastError = String(error.message || error)
     })
@@ -312,7 +344,9 @@ export class OpenCodeBridge extends EventEmitter {
     while (this.running) {
       this.abortController = new AbortController()
       try {
-        const path = queryWithDirectory("/event", this.config.openCodeDirectory)
+        const health = await this.health()
+        if (!health.ok) throw new Error(health.error)
+        const path = "/api/event"
         const response = await fetch(`${this.config.openCodeUrl}${path}`, {
           headers: { Accept: "text/event-stream", ...this.authHeaders() },
           signal: this.abortController.signal,
@@ -322,6 +356,8 @@ export class OpenCodeBridge extends EventEmitter {
         this.lastError = null
         this.emitState()
         backoff = 500
+        // Subscribe first, then reconcile events missed while disconnected.
+        void this.refresh().catch(() => {})
         for await (const event of parseSSE(response.body)) {
           if (!this.running) break
           this.handleEvent(event)
@@ -340,9 +376,9 @@ export class OpenCodeBridge extends EventEmitter {
   }
 
   async listMessages(sid, limit = 100) {
-    const path = this.pathForSession(`/session/${encodeURIComponent(sid)}/message?limit=${Math.max(1, Math.min(limit, 300))}`, sid)
-    const data = await this.request(path)
-    return Array.isArray(data) ? data : []
+    const count = Math.max(1, Math.min(limit, 300))
+    const data = await this.pages(`/api/session/${encodeURIComponent(sid)}/message?limit=${Math.min(count, 200)}&order=desc`, count)
+    return conversationMessages(data.reverse(), this.sessions.get(sid))
   }
 
   async listChangeTurns(sid) {
@@ -384,8 +420,7 @@ export class OpenCodeBridge extends EventEmitter {
   }
 
   async getMessageDiff(sid, messageId) {
-    const path = this.pathForSession(`/session/${encodeURIComponent(sid)}/diff?messageID=${encodeURIComponent(messageId)}`, sid)
-    const data = await this.request(path)
+    const data = (await this.request(`/api/session/${encodeURIComponent(sid)}/diff?from=${encodeURIComponent(messageId)}`)).data
     return (Array.isArray(data) ? data : []).map((item) => ({
       file: item?.file || item?.path || "",
       status: item?.status || "modified",
@@ -396,19 +431,19 @@ export class OpenCodeBridge extends EventEmitter {
   }
 
   async listAgents(sid) {
-    const data = await this.request(this.pathForSession("/agent", sid))
+    const data = (await this.request(queryWithLocation("/api/agent", this.directoryForSession(sid)))).data
     return (Array.isArray(data) ? data : [])
       .filter((agent) => agent && !agent.hidden && (agent.mode === "primary" || agent.mode === "all"))
       .map((agent) => ({
-        name: agent.name,
+        name: agent.id,
         description: agent.description || "",
         mode: agent.mode,
         color: agent.color || "",
-        model: agent.model?.providerID && agent.model?.modelID
+        model: agent.model?.providerID && agent.model?.id
           ? {
               providerID: agent.model.providerID,
-              modelID: agent.model.modelID,
-              ...(agent.variant && agent.variant !== "default" ? { variant: agent.variant } : {}),
+              modelID: agent.model.id,
+              ...(agent.model.variant ? { variant: agent.model.variant } : {}),
             }
           : null,
       }))
@@ -416,46 +451,43 @@ export class OpenCodeBridge extends EventEmitter {
   }
 
   async listModels(sid) {
-    const data = await this.request(this.pathForSession("/provider", sid))
-    const connected = new Set(Array.isArray(data?.connected) ? data.connected : [])
+    const directory = this.directoryForSession(sid)
+    const [models, providers] = await Promise.all([
+      this.request(queryWithLocation("/api/model", directory)),
+      this.request(queryWithLocation("/api/provider", directory)),
+    ])
+    const names = new Map((providers.data || []).map((provider) => [provider.id, provider.name]))
     const result = []
-    for (const provider of Array.isArray(data?.all) ? data.all : []) {
-      if (!provider?.id || !connected.has(provider.id)) continue
-      for (const model of Object.values(provider.models || {})) {
-        if (!model?.id || model.status === "deprecated") continue
-        result.push({
-          providerID: provider.id,
-          providerName: provider.name || provider.id,
-          modelID: model.id,
-          name: model.name || model.id,
-          status: model.status || "active",
-          supportsImages: model.capabilities?.input?.image === true,
-          variants: Object.keys(model.variants || {}),
-          ...(Number.isFinite(model.limit?.context) && model.limit.context > 0 ? { contextLimit: model.limit.context } : {}),
-        })
-      }
+    for (const model of models.data || []) {
+      if (!model?.id || !model.enabled || model.status === "deprecated") continue
+      result.push({
+        providerID: model.providerID,
+        providerName: names.get(model.providerID) || model.providerID,
+        modelID: model.id,
+        name: model.name || model.id,
+        status: model.status || "active",
+        supportsImages: model.capabilities?.input?.includes("image") === true,
+        variants: (model.variants || []).map((variant) => variant.id),
+        ...(Number.isFinite(model.limit?.context) && model.limit.context > 0 ? { contextLimit: model.limit.context } : {}),
+      })
     }
     return result.sort((a, b) => a.providerName.localeCompare(b.providerName) || a.name.localeCompare(b.name))
   }
 
   async describe() {
-    const [path, project] = await Promise.all([
-      this.request("/path").catch(() => null),
-      this.request("/project/current").catch(() => null),
-    ])
-    return { path, project }
+    const location = await this.request(queryWithLocation("/api/location", this.config.openCodeDirectory))
+    return { path: { directory: location.directory }, project: location.project }
   }
 
   async selectSession(sid) {
-    return this.request(this.pathForSession("/tui/select-session", sid), {
-      method: "POST",
-      body: JSON.stringify({ sessionID: sid }),
-    })
+    // Terminal navigation belongs to the Pocket plugin, not the shared OpenCode server.
+    this.emit("select", sid)
   }
 
   async createSession(directory = "") {
-    const path = queryWithDirectory("/session", directory || this.config.openCodeDirectory)
-    const session = await this.request(path, { method: "POST", body: JSON.stringify({}) })
+    const cwd = directory || this.config.openCodeDirectory
+    const response = await this.request("/api/session", { method: "POST", body: JSON.stringify(cwd ? { location: { directory: cwd } } : {}) })
+    const session = response.data && sessionInfo(response.data)
     if (!session?.id) throw new Error("OpenCode returned an invalid session")
     this.sessions.set(session.id, session)
     this.emitState()
@@ -463,24 +495,22 @@ export class OpenCodeBridge extends EventEmitter {
   }
 
   async sendMessage(sid, text, agent = "", images = [], model = null) {
-    const parts = [
-      ...(text ? [{ type: "text", text }] : []),
-      ...images.map(({ mime, filename, url }) => ({ type: "file", mime, filename, url })),
-    ]
+    if (agent) await this.switchAgent(sid, agent)
+    if (model) await this.request(`/api/session/${encodeURIComponent(sid)}/model`, {
+      method: "POST", body: JSON.stringify({ model: { providerID: model.providerID, id: model.modelID, ...(model.variant ? { variant: model.variant } : {}) } }),
+    })
     const body = {
-      parts,
-      ...(agent ? { agent } : {}),
-      ...(model ? { model: { providerID: model.providerID, modelID: model.modelID } } : {}),
-      ...(model?.variant ? { variant: model.variant } : {}),
+      text,
+      ...(images.length ? { files: images.map(({ mime, filename, url }) => ({ mime, name: filename, data: url.slice(url.indexOf(",") + 1), source: { type: "inline" } })) } : {}),
     }
-    return this.request(this.pathForSession(`/session/${encodeURIComponent(sid)}/prompt_async`, sid), {
+    return this.request(`/api/session/${encodeURIComponent(sid)}/prompt`, {
       method: "POST",
       body: JSON.stringify(body),
     })
   }
 
   async switchAgent(sid, agent) {
-    return this.request(this.pathForSession(`/api/session/${encodeURIComponent(sid)}/agent`, sid), {
+    return this.request(`/api/session/${encodeURIComponent(sid)}/agent`, {
       method: "POST",
       body: JSON.stringify({ agent }),
     })
@@ -489,7 +519,7 @@ export class OpenCodeBridge extends EventEmitter {
   async abortSession(sid) {
     this.suppressedCompletions.add(sid)
     try {
-      return await this.request(this.pathForSession(`/session/${encodeURIComponent(sid)}/abort`, sid), {
+      return await this.request(`/api/session/${encodeURIComponent(sid)}/interrupt?resume=false`, {
         method: "POST",
       })
     } catch (error) {
@@ -498,11 +528,11 @@ export class OpenCodeBridge extends EventEmitter {
     }
   }
 
-  async replyQuestion(id, answers) {
+  async replyQuestion(id, answer) {
     const question = this.questions.get(id)
     const sid = sessionId(question)
-    const path = this.pathForSession(`/question/${encodeURIComponent(id)}/reply`, sid)
-    const result = await this.request(path, { method: "POST", body: JSON.stringify({ answers }) })
+    const path = `/api/session/${encodeURIComponent(sid)}/form/${encodeURIComponent(id)}/reply`
+    const result = await this.request(path, { method: "POST", body: JSON.stringify({ answer }) })
     this.questions.delete(id)
     this.emitState()
     return result
@@ -511,8 +541,8 @@ export class OpenCodeBridge extends EventEmitter {
   async rejectQuestion(id) {
     const question = this.questions.get(id)
     const sid = sessionId(question)
-    const path = this.pathForSession(`/question/${encodeURIComponent(id)}/reject`, sid)
-    const result = await this.request(path, { method: "POST" })
+    const path = `/api/session/${encodeURIComponent(sid)}/form/${encodeURIComponent(id)}`
+    const result = await this.request(path, { method: "DELETE" })
     this.questions.delete(id)
     this.emitState()
     return result
@@ -521,8 +551,8 @@ export class OpenCodeBridge extends EventEmitter {
   async replyPermission(sid, id, response) {
     if (!["once", "always", "reject"].includes(response)) throw new Error("Invalid permission response")
     const result = await this.request(
-      this.pathForSession(`/session/${encodeURIComponent(sid)}/permissions/${encodeURIComponent(id)}`, sid),
-      { method: "POST", body: JSON.stringify({ response }) },
+      `/api/session/${encodeURIComponent(sid)}/permission/${encodeURIComponent(id)}/reply`,
+      { method: "POST", body: JSON.stringify({ decision: response }) },
     )
     this.permissions.delete(id)
     this.emitState()
