@@ -9,10 +9,11 @@ test("directory routing preserves existing query params", () => {
 test("forms and permission events expose request and session identities", () => {
   const form = { id: "frm_1", sessionID: "ses_1", title: "Pick", fields: [] }
   assert.equal(normalizeEvent({ type: "form.created", data: { form } }).request, form)
-  const event = normalizeEvent({ id: "per_1", type: "permission.asked", data: { sessionID: "ses_1", action: "bash", resources: ["pwd"] } })
+  const event = normalizeEvent({ id: "evt_1", type: "permission.asked", data: { id: "per_1", sessionID: "ses_1", action: "bash", resources: ["pwd"] } })
   assert.equal(event.requestId, "per_1")
   assert.equal(event.sessionId, "ses_1")
   assert.equal(event.request.permission, "bash")
+  assert.equal(event.request.id, "per_1")
   assert.deepEqual(event.request.patterns, ["pwd"])
 })
 

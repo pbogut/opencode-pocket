@@ -34,8 +34,8 @@ export function normalizeEvent(event) {
     type: type === "form.replied" ? "question.replied" : "question.rejected", sessionId: sid, requestId: data.id, raw: event,
   }
   if (type === "permission.asked") return {
-    type, sessionId: sid, requestId: event.id,
-    request: permissionRequest({ ...data, id: event.id }), raw: event,
+    type, sessionId: sid, requestId: requestId(data),
+    request: permissionRequest(data), raw: event,
   }
   if (type === "session.execution.started" || type === "session.retry.scheduled") return {
     type: "session.status", sessionId: sid,
