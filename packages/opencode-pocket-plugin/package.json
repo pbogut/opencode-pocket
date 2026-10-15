@@ -7,10 +7,11 @@
     "./tui": "./tui.js"
   },
   "files": [
-    "tui.js"
+    "tui.js",
+    "relay.js"
   ],
   "scripts": {
-    "test": "bun test tui.test.js",
+    "test": "bun test .",
     "check": "bun ../../scripts/check.mjs '*.js'"
   },
   "engines": {
