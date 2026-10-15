@@ -287,8 +287,8 @@ const server = http.createServer(async (req, res) => {
     match = path.match(/^\/api\/instances\/([^/]+)\/questions\/([^/]+)\/reply$/)
     if (match && req.method === "POST") {
       const input = await bodyJson(req)
-      if (!Array.isArray(input.answers)) return json(res, 400, { error: "answers must be an array" })
-      await manager.bridge(decodeURIComponent(match[1])).replyQuestion(decodeURIComponent(match[2]), input.answers)
+      if (!input.answer || typeof input.answer !== "object" || Array.isArray(input.answer)) return json(res, 400, { error: "answer must be an object" })
+      await manager.bridge(decodeURIComponent(match[1])).replyQuestion(decodeURIComponent(match[2]), input.answer)
       return json(res, 200, { ok: true })
     }
 

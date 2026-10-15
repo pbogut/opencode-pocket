@@ -4,6 +4,7 @@ import { createEventStream, createLatestRequest } from "./event-stream.js"
 import { conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "./model-state.js"
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
+import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
 
 const app = document.querySelector("#app")
 
@@ -63,7 +64,7 @@ const state = {
   loadingAttachments: new Map(),
   pendingAttachmentBytes: 0,
   sendingMessages: new Set(),
-  questionAnswers: new Map(draftEntries(savedDrafts.questions).filter(([, value]) => Array.isArray(value))),
+  questionAnswers: new Map(draftEntries(savedDrafts.questions).filter(([, value]) => value && typeof value === "object" && !Array.isArray(value))),
   toast: "",
   refreshTimer: null,
   messagesRefreshPending: false,
@@ -851,28 +852,31 @@ function renderQuestionCard(request) {
   if (!request) return ""
   const rid = questionId(request)
   const key = scopedKey(request.instanceId, rid)
-  const questions = Array.isArray(request.questions) ? request.questions : []
-  if (!state.questionAnswers.has(key)) state.questionAnswers.set(key, questions.map(() => []))
-  const answers = state.questionAnswers.get(key)
-  for (let index = 0; index < questions.length; index += 1) {
-    if (!Array.isArray(answers[index])) answers[index] = []
-  }
+  const answers = initialFormAnswers(request, state.questionAnswers.get(key))
+  state.questionAnswers.set(key, answers)
 
   return `<section class="attention-card" data-question-id="${esc(rid)}" data-question-key="${esc(key)}">
-    <div class="attention-title">OpenCode needs your answer</div>
-    ${questions.map((q, index) => {
-      const selected = answers[index] || []
-      return `<div class="question" data-question-index="${index}">
-        ${q.header ? `<h3>${esc(q.header)}</h3>` : ""}
-        <p>${esc(q.question || "Question")}</p>
-        <div class="options">${(q.options || []).map((option) => {
-          const label = typeof option === "string" ? option : option.label
-          const description = typeof option === "object" ? option.description : ""
-          return `<button class="option ${selected.includes(label) ? "selected" : ""}" data-answer-option="${esc(label)}" data-multiple="${q.multiple ? "true" : "false"}">
-            ${esc(label)}${description ? `<small>${esc(description)}</small>` : ""}
+    <div class="attention-title">${esc(request.title || "OpenCode needs your answer")}</div>
+    ${activeFormFields(request, answers).filter((field) => !field.hidden).map((field) => {
+      const value = answers[field.key]
+      const selected = Array.isArray(value) ? value : [value]
+      const options = field.type === "boolean" ? [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] : field.options || []
+      const custom = selected.find((item) => typeof item === "string" && !options.some((option) => option.value === item)) || ""
+      const numeric = field.type === "number" || field.type === "integer"
+      const inputType = numeric ? "number" : { email: "email", uri: "url", date: "date", "date-time": "datetime-local" }[field.format] || "text"
+      let externalUrl = ""
+      try { const url = new URL(field.url); if (["https:", "http:"].includes(url.protocol)) externalUrl = url.href } catch {}
+      return `<div class="question" data-field-key="${esc(field.key)}" data-field-type="${esc(field.type)}">
+        <h3>${esc(field.title || field.key)}${field.required ? " *" : ""}</h3>
+        ${field.description ? `<p>${esc(field.description)}</p>` : ""}
+        ${field.type === "external" ? externalUrl ? `<a class="button" href="${esc(externalUrl)}" target="_blank" rel="noopener noreferrer">Open link</a>` : "" : `
+        <div class="options">${options.map((option) => {
+          const chosen = selected.some((item) => String(item) === option.value)
+          return `<button class="option ${chosen ? "selected" : ""}" data-answer-option="${esc(option.value)}" data-multiple="${field.type === "multiselect"}">
+            ${esc(option.label)}${option.description ? `<small>${esc(option.description)}</small>` : ""}
           </button>`
         }).join("")}</div>
-        ${q.custom === false ? "" : `<input class="custom-answer" data-custom-answer placeholder="Other answer…" value="${esc(selected.find((x) => !(q.options || []).some((o) => (typeof o === "string" ? o : o.label) === x)) || "")}">`}
+        ${field.type !== "boolean" && (!options.length || field.custom === true) ? `<input class="custom-answer" data-custom-answer type="${inputType}" ${numeric ? `step="${field.type === "integer" ? "1" : "any"}"` : ""} placeholder="${esc(field.placeholder || (options.length ? "Other answer…" : "Your answer…"))}" value="${esc(options.length ? custom : value ?? "")}">` : ""}`}
       </div>`
     }).join("")}
     <div class="actions">
@@ -1913,18 +1917,10 @@ function render() {
 
 function selectedAnswersFromCard(card) {
   const key = card.dataset.questionKey
-  const answers = state.questionAnswers.get(key) || []
-  card.querySelectorAll("[data-question-index]").forEach((group) => {
-    const index = Number(group.dataset.questionIndex)
-    const custom = group.querySelector("[data-custom-answer]")?.value.trim()
-    if (custom) {
-      const options = [...group.querySelectorAll("[data-answer-option]")].map((b) => b.dataset.answerOption)
-      answers[index] = [...(answers[index] || []).filter((x) => options.includes(x)), custom]
-    }
-  })
-  state.questionAnswers.set(key, answers)
-  persistDrafts()
-  return answers
+  const form = state.snapshot.questions.find((item) => item.instanceId === state.routeInstanceId && item.id === card.dataset.questionId)
+  if (!form) throw new Error("This form is no longer pending")
+  for (const input of card.querySelectorAll("input")) if (!input.reportValidity()) throw new Error("Check the form fields")
+  return formReply(form, state.questionAnswers.get(key) || {})
 }
 
 function captureComposerSelection() {
@@ -2473,16 +2469,24 @@ app.addEventListener("input", (event) => {
 
   if (input.matches("[data-custom-answer]")) {
     const card = input.closest("[data-question-id]")
-    const group = input.closest("[data-question-index]")
+    const group = input.closest("[data-field-key]")
     if (!card || !group) return
     const key = card.dataset.questionKey
-    const index = Number(group.dataset.questionIndex)
-    const answers = state.questionAnswers.get(key) || []
+    const fieldKey = group.dataset.fieldKey
+    const answers = state.questionAnswers.get(key) || {}
+    const form = state.snapshot.questions.find((item) => item.instanceId === state.routeInstanceId && item.id === card.dataset.questionId)
+    const before = JSON.stringify(activeFormFields(form, answers).map((field) => field.key))
     const options = [...group.querySelectorAll("[data-answer-option]")].map((button) => button.dataset.answerOption)
-    const selected = (answers[index] || []).filter((answer) => options.includes(answer))
-    answers[index] = input.value ? [...selected, input.value] : selected
+    if (group.dataset.fieldType === "multiselect") {
+      const selected = (answers[fieldKey] || []).filter((answer) => options.includes(answer))
+      answers[fieldKey] = input.value ? [...selected, input.value] : selected
+    } else answers[fieldKey] = input.type === "number" && input.value !== "" ? Number(input.value) : input.value
     state.questionAnswers.set(key, answers)
     persistDrafts()
+    if (before !== JSON.stringify(activeFormFields(form, answers).map((field) => field.key))) {
+      state.renderedAttention = ""
+      updateAttention()
+    }
   }
 })
 
@@ -2906,16 +2910,16 @@ app.addEventListener("click", async (event) => {
   const option = target.closest("[data-answer-option]")
   if (option) {
     const card = option.closest("[data-question-id]")
-    const group = option.closest("[data-question-index]")
+    const group = option.closest("[data-field-key]")
     const key = card.dataset.questionKey
-    const index = Number(group.dataset.questionIndex)
+    const fieldKey = group.dataset.fieldKey
     const answers = state.questionAnswers.get(key)
-    const selected = answers[index] || []
+    const selected = answers[fieldKey] || []
     const label = option.dataset.answerOption
     if (option.dataset.multiple === "true") {
-      answers[index] = selected.includes(label) ? selected.filter((x) => x !== label) : [...selected, label]
+      answers[fieldKey] = selected.includes(label) ? selected.filter((x) => x !== label) : [...selected, label]
     } else {
-      answers[index] = [label]
+      answers[fieldKey] = group.dataset.fieldType === "boolean" ? label === "true" : label
     }
     persistDrafts()
     state.renderedAttention = ""
@@ -2927,10 +2931,9 @@ app.addEventListener("click", async (event) => {
     const card = target.closest("[data-question-id]")
     const rid = card.dataset.questionId
     const key = card.dataset.questionKey
-    const answers = selectedAnswersFromCard(card)
-    if (answers.some((answer) => !answer?.length)) return showToast("Answer each question first")
     try {
-      await api(`/api/instances/${encodeURIComponent(state.routeInstanceId)}/questions/${encodeURIComponent(rid)}/reply`, { method: "POST", body: JSON.stringify({ answers }) })
+      const answer = selectedAnswersFromCard(card)
+      await api(`/api/instances/${encodeURIComponent(state.routeInstanceId)}/questions/${encodeURIComponent(rid)}/reply`, { method: "POST", body: JSON.stringify({ answer }) })
       state.questionAnswers.delete(key)
       persistDrafts()
       showToast("Answer sent")
