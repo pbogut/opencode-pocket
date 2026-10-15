@@ -83,7 +83,8 @@ export class InstanceManager extends EventEmitter {
 
     const bridge = new this.Bridge({
       ...this.config,
-      openCodeUrl: normalizedUrl,
+      openCodeUrl: metadata.relayUrl || normalizedUrl,
+      ...(metadata.relayUrl ? { openCodeUsername: "opencode", openCodePassword: this.config.pluginToken } : {}),
       openCodeDirectory: metadata.directory || this.config.openCodeDirectory,
     })
     const instance = {
@@ -96,6 +97,7 @@ export class InstanceManager extends EventEmitter {
       project: null,
       bridge,
       tui: null,
+      terminals: new Map(),
       offlineSince: null,
     }
     this.instances.set(id, instance)
@@ -170,18 +172,20 @@ export class InstanceManager extends EventEmitter {
   async updateTuiState(report) {
     if (!report || typeof report !== "object") throw invalidPluginReport("body")
     const serverUrl = pluginServerUrl(report?.serverUrl)
+    const relayUrl = report.relayUrl ? pluginServerUrl(report.relayUrl) : ""
     const route = typeof report.route === "string" ? report.route : "unknown"
     const sessionId = route === "session" && typeof report.sessionId === "string" ? report.sessionId : ""
     const instanceNonce = typeof report.instanceNonce === "string" ? report.instanceNonce : ""
     const sequence = Number(report.sequence)
     if (!serverUrl) throw invalidPluginReport("serverUrl")
+    if (report.relayUrl && !relayUrl) throw invalidPluginReport("relayUrl")
     if (!instanceNonce) throw invalidPluginReport("instanceNonce")
     if (!Number.isSafeInteger(sequence) || sequence < 1) throw invalidPluginReport("sequence")
-    const instance = await this.add(serverUrl, { source: "plugin" })
-    const previous = instance.tui
+    const instance = await this.add(serverUrl, { source: "plugin", relayUrl })
+    const previous = instance.terminals.get(instanceNonce)
     if (previous?.instanceNonce === instanceNonce && sequence <= previous.sequence) return instance
     const changed = !previous?.connected || previous.instanceNonce !== instanceNonce || previous.route !== route || previous.sessionId !== sessionId
-    instance.tui = {
+    const terminal = {
       connected: true,
       route,
       sessionId,
@@ -189,10 +193,14 @@ export class InstanceManager extends EventEmitter {
       sequence,
       pluginVersion: typeof report.pluginVersion === "string" ? report.pluginVersion : "",
       lastSeenAt: Date.now(),
+      directory: typeof report.directory === "string" ? report.directory : "",
+      relayUrl,
     }
+    instance.terminals.set(instanceNonce, terminal)
+    this.updateTerminalConnection(instance)
     if (sessionId && !instance.bridge.snapshot().sessions.some((session) => session.id === sessionId)) instance.bridge.refresh().catch(() => {})
     if (changed) {
-      this.emit("tui", { instanceId: instance.id, tui: instance.tui })
+      this.emit("tui", { instanceId: instance.id, terminalId: instanceNonce, tui: this.publicTerminal(terminal) })
       this.emitState()
     }
     return instance
@@ -200,20 +208,52 @@ export class InstanceManager extends EventEmitter {
 
   removeTuiState(report) {
     const instance = this.instanceForPluginUrl(report?.serverUrl)
-    if (!instance?.tui || instance.tui.instanceNonce !== report.instanceNonce) return false
-    instance.tui = { ...instance.tui, connected: false, lastSeenAt: Date.now() }
-    this.emit("tui", { instanceId: instance.id, tui: instance.tui })
-    if (!this.removeSource(instance, "plugin")) this.emitState()
+    const terminal = instance?.terminals.get(report.instanceNonce)
+    if (!terminal || report.sequence && report.sequence <= terminal.sequence) return false
+    terminal.connected = false
+    terminal.lastSeenAt = Date.now()
+    this.updateTerminalConnection(instance)
+    this.emit("tui", { instanceId: instance.id, terminalId: report.instanceNonce, tui: this.publicTerminal(terminal) })
+    if ([...instance.terminals.values()].some((item) => item.connected) || !this.removeSource(instance, "plugin")) this.emitState()
     return true
   }
 
   expireTuiStates(now = Date.now()) {
     for (const instance of [...this.instances.values()]) {
-      if (!instance.tui?.connected || now - instance.tui.lastSeenAt <= 12_000) continue
-      instance.tui = { ...instance.tui, connected: false }
-      this.emit("tui", { instanceId: instance.id, tui: instance.tui })
-      if (!this.removeSource(instance, "plugin")) this.emitState()
+      for (const terminal of instance.terminals.values()) {
+        if (!terminal.connected || now - terminal.lastSeenAt <= 12_000) continue
+        this.removeTuiState({ serverUrl: instance.url, instanceNonce: terminal.instanceNonce })
+      }
     }
+  }
+
+  publicTerminal(terminal) {
+    if (!terminal) return null
+    const { relayUrl, ...publicState } = terminal
+    return publicState
+  }
+
+  updateTerminalConnection(instance) {
+    const live = [...instance.terminals.values()].filter((item) => item.connected)
+    instance.tui = live[0] || [...instance.terminals.values()].at(-1) || null
+    const current = live.find((item) => item.relayUrl === instance.bridge.config.openCodeUrl)
+    const relay = current || live.find((item) => item.relayUrl)
+    if (relay?.relayUrl) instance.bridge.setEndpoint?.(relay.relayUrl, this.config.pluginToken)
+  }
+
+  async selectSession(id, sid, terminalId = "") {
+    const instance = this.get(id)
+    if (!instance) throw new Error(`OpenCode instance not found: ${id}`)
+    const live = [...instance.terminals.values()].filter((item) => item.connected)
+    const terminal = terminalId ? live.find((item) => item.instanceNonce === terminalId) : live.length === 1 ? live[0] : null
+    if (!terminalId && !terminal) return
+    if (!terminal?.relayUrl) throw new Error("The selected terminal is no longer connected")
+    const response = await fetch(`${terminal.relayUrl}/pocket/select`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${Buffer.from(`opencode:${this.config.pluginToken}`).toString("base64")}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: sid }), signal: AbortSignal.timeout(3000),
+    })
+    if (!response.ok) throw new Error("The terminal could not select this session")
   }
 
   expireOfflineSources(now = Date.now()) {
@@ -245,7 +285,8 @@ export class InstanceManager extends EventEmitter {
         lastEventAt: snapshot.lastEventAt,
         path: instance.path,
         project: instance.project,
-        tui: instance.tui,
+        tui: this.publicTerminal(instance.tui),
+        terminals: [...instance.terminals.values()].map((terminal) => this.publicTerminal(terminal)),
         activeSessionId: activeSessionId(snapshot.sessions, instance.tui),
         sessionCount: snapshot.sessions.length,
       })

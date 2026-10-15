@@ -16,7 +16,7 @@
   },
   "engines": {
     "bun": ">=1.3",
-    "opencode": ">=1.18.20"
+    "opencode": ">=2.0.29 <3"
   },
   "license": "MIT"
 }

@@ -12,6 +12,7 @@ class FakeBridge extends EventEmitter {
   }
 
   async start() {}
+  setEndpoint(url, password) { this.config = { ...this.config, openCodeUrl: url, openCodePassword: password } }
   async refresh() {}
   async health() { return { ok: true } }
   async describe() { return { path: { directory: `/work/${this.config.openCodeUrl.at(-1)}` }, project: null } }
@@ -214,4 +215,46 @@ test("manager resets mDNS expiry after reconnect and preserves configured instan
   assert.equal(manager.snapshot().instances.length, 1)
   assert.equal(manager.get(configured.id), configured)
   manager.stop()
+})
+
+test("shared and standalone terminals keep independent routes and share one bridge per server", async () => {
+  const selected = []
+  const relays = ["first", "second", "standalone"].map((name) => Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      selected.push({ name, authorization: req.headers.get("authorization"), body: await req.json() })
+      return Response.json({ ok: true })
+    },
+  }))
+  const manager = new InstanceManager({ pluginToken: "private-token" }, { Bridge: FakeBridge })
+  try {
+    const first = await manager.updateTuiState({ serverUrl: "http://127.0.0.1:4701", relayUrl: relays[0].url.origin, instanceNonce: "first", sequence: 1, route: "session", sessionId: "ses_first" })
+    const second = await manager.updateTuiState({ serverUrl: "http://127.0.0.1:4701", relayUrl: relays[1].url.origin, instanceNonce: "second", sequence: 1, route: "session", sessionId: "ses_second" })
+    const standalone = await manager.updateTuiState({ serverUrl: "http://127.0.0.1:4702", relayUrl: relays[2].url.origin, instanceNonce: "standalone", sequence: 1, route: "home" })
+    assert.equal(first, second)
+    assert.notEqual(first, standalone)
+    assert.equal(manager.snapshot().instances.length, 2)
+    assert.equal(manager.snapshot().sessions.length, 2)
+    assert.equal(manager.snapshot().instances[0].terminals.length, 2)
+    assert.equal(JSON.stringify(manager.snapshot()).includes("relayUrl"), false)
+    assert.equal(JSON.stringify(manager.snapshot()).includes("private-token"), false)
+    await manager.selectSession(first.id, "ses_target", "second")
+    assert.equal(selected[0].name, "second")
+    assert.deepEqual(selected[0].body, { sessionId: "ses_target" })
+    assert.equal(selected[0].authorization, `Basic ${Buffer.from("opencode:private-token").toString("base64")}`)
+    await manager.selectSession(first.id, "ses_target")
+    assert.equal(selected.length, 1)
+    manager.removeTuiState({ serverUrl: first.url, instanceNonce: "first", sequence: 2 })
+    assert.equal(first.bridge.stopped, false)
+    assert.equal(first.bridge.config.openCodeUrl, relays[1].url.origin)
+    assert.equal(first.terminals.get("second").sessionId, "ses_second")
+    await manager.selectSession(first.id, "ses_target", "second")
+    assert.equal(selected.length, 2)
+    manager.removeTuiState({ serverUrl: first.url, instanceNonce: "second", sequence: 2 })
+    assert.equal(first.bridge.stopped, true)
+    assert.equal(standalone.bridge.stopped, false)
+  } finally {
+    manager.stop()
+    for (const relay of relays) relay.stop(true)
+  }
 })

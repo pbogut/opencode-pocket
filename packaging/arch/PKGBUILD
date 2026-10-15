@@ -52,6 +52,7 @@ package() {
 
   install -Dm755 dist/opencode-pocket "${pkgdir}/usr/bin/opencode-pocket"
   install -Dm644 packages/opencode-pocket-plugin/tui.js "${pkgdir}/usr/lib/${_pkgname}/plugin/tui.js"
+  install -Dm644 packages/opencode-pocket-plugin/relay.js "${pkgdir}/usr/lib/${_pkgname}/plugin/relay.js"
   install -Dm644 packaging/systemd/opencode-pocket.service "${pkgdir}/usr/lib/systemd/user/opencode-pocket.service"
   install -Dm644 .env.example "${pkgdir}/usr/share/doc/${_pkgname}/env.example"
   install -Dm644 .env.dev.example "${pkgdir}/usr/share/doc/${_pkgname}/env.dev.example"

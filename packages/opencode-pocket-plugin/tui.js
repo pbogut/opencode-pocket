@@ -2,14 +2,13 @@ import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+import { startRelay } from "./relay.js"
 
 const PLUGIN_VERSION = "0.1.0"
-const INSTANCE_NONCE = randomUUID()
 const DEFAULT_POCKET_URL = "http://127.0.0.1:8787"
 const ROUTE_POLL_MS = 150
 const HEARTBEAT_MS = 5_000
 const RETRY_MS = 750
-let sequence = 0
 
 function expandHome(value, home) {
   if (value === "~") return home
@@ -42,39 +41,38 @@ export function resolveOptions(options = {}, env = process.env, home = homedir()
 }
 
 export function routeState(route) {
-  const name = typeof route?.name === "string" ? route.name : "unknown"
+  const name = typeof route?.type === "string" ? route.type : "unknown"
   return {
     route: name,
-    ...(name === "session" && typeof route?.params?.sessionID === "string"
-      ? { sessionId: route.params.sessionID }
+    ...(name === "session" && typeof route?.sessionID === "string"
+      ? { sessionId: route.sessionID }
       : {}),
   }
 }
 
 export function healthOrigin(result) {
-  const value = result?.response?.url || result?.request?.url
-  if (!value) return undefined
-  try {
-    const target = new URL(value)
-    const host = target.hostname.replace(/^\[|\]$/g, "")
-    if (target.protocol !== "http:" || !target.port || !["127.0.0.1", "localhost", "::1"].includes(host)) return undefined
-    return target.origin
-  } catch {
-    return undefined
+  for (const value of result?.urls || []) {
+    try {
+      const target = new URL(value)
+      const host = target.hostname.replace(/^\[|\]$/g, "")
+      if (target.protocol === "http:" && target.port && ["127.0.0.1", "localhost", "::1"].includes(host)) return target.origin
+    } catch {}
   }
 }
 
-async function tui(api, options) {
-  const config = resolveOptions(options)
+async function setup(api) {
+  const config = resolveOptions(api.options)
   if (!config) return
+  const [identity, updateIdentity] = api.storage.memory("terminal", { initial: { nonce: randomUUID(), sequence: 0 } })
 
   let disposed = false
   let serverUrl
   let token
   let discoveryTimer
+  let relay
   let warnedMissingPort = false
   const targets = config.pocketUrls.map((pocketUrl) => ({ pocketUrl, queue: [], sending: false }))
-  let current = routeState(api.route.current)
+  let current = routeState(api.ui.router.current())
   let currentKey = JSON.stringify(current)
 
   const loadToken = async () => {
@@ -83,12 +81,10 @@ async function tui(api, options) {
     return (await readFile(config.tokenFile, "utf8")).trim()
   }
 
-  const report = (state) => ({
-    ...state,
-    instanceNonce: INSTANCE_NONCE,
-    sequence: ++sequence,
-    pluginVersion: PLUGIN_VERSION,
-  })
+  const report = (state) => {
+    updateIdentity((draft) => { draft.sequence++ })
+    return { ...state, instanceNonce: identity.nonce, sequence: identity.sequence, pluginVersion: PLUGIN_VERSION }
+  }
 
   const request = async (target, method, body, timeoutMs) => {
     const controller = new AbortController()
@@ -112,7 +108,7 @@ async function tui(api, options) {
   }
 
   const flush = (target) => {
-    if (disposed || target.sending || !serverUrl || target.queue.length === 0) return target.flushPromise
+    if (disposed || target.sending || !serverUrl || !relay || target.queue.length === 0) return target.flushPromise
     target.sending = true
     target.flushPromise = (async () => {
       try {
@@ -120,7 +116,7 @@ async function tui(api, options) {
         if (!token) throw new Error("Pocket plugin token is empty")
         while (!disposed && target.queue.length > 0) {
           const item = target.queue[0]
-          await request(target, "POST", { serverUrl, ...item }, 2_000)
+          await request(target, "POST", { serverUrl, relayUrl: relay.url, directory: api.location?.directory || api.data.location.default().directory, ...item }, 2_000)
           if (target.queue[0] === item) target.queue.shift()
         }
       } catch {
@@ -148,21 +144,23 @@ async function tui(api, options) {
 
   const discover = async () => {
     try {
-      const health = await api.client.global.health()
+      const health = await api.client.server.info()
       serverUrl = healthOrigin(health)
       if (!serverUrl && !warnedMissingPort) {
         warnedMissingPort = true
-        await api.client.tui?.showToast?.({
+        api.ui.toast.show({
           title: "OpenCode Pocket",
-          message: "Restart OpenCode with --port 0 to enable Pocket discovery.",
+          message: "Pocket requires a local OpenCode 2.0 server.",
           variant: "warning",
           duration: 8_000,
-        }).catch(() => {})
+        })
       }
+      token ||= await loadToken()
+      if (serverUrl && token && !relay) relay = await startRelay(api, token)
     } catch {
       serverUrl = undefined
     }
-    if (serverUrl) {
+    if (serverUrl && relay) {
       for (const target of targets) void flush(target)
       return
     }
@@ -174,7 +172,7 @@ async function tui(api, options) {
 
   const poll = setInterval(() => {
     try {
-      const next = routeState(api.route.current)
+      const next = routeState(api.ui.router.current())
       const key = JSON.stringify(next)
       if (key === currentKey) return
       current = next
@@ -185,9 +183,9 @@ async function tui(api, options) {
     }
   }, ROUTE_POLL_MS)
 
-  const heartbeat = setInterval(() => enqueue(current), HEARTBEAT_MS)
+  const heartbeat = setInterval(() => { enqueue(current); if (!discoveryTimer) void discover() }, HEARTBEAT_MS)
 
-  api.lifecycle.onDispose(async () => {
+  return async () => {
     disposed = true
     clearInterval(poll)
     clearInterval(heartbeat)
@@ -196,6 +194,7 @@ async function tui(api, options) {
       clearTimeout(target.retryTimer)
     }
     await Promise.allSettled(targets.map((target) => target.flushPromise).filter(Boolean))
+    relay?.close()
 
     if (!serverUrl) return
     try {
@@ -206,10 +205,10 @@ async function tui(api, options) {
     } catch {
       // Shutdown reporting is best effort.
     }
-  })
+  }
 }
 
 export default {
   id: "opencode-pocket",
-  tui,
+  setup,
 }

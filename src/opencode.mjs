@@ -123,6 +123,14 @@ export class OpenCodeBridge extends EventEmitter {
     return { Authorization: `Basic ${token}` }
   }
 
+  setEndpoint(url, password = this.config.openCodePassword) {
+    if (url === this.config.openCodeUrl && password === this.config.openCodePassword) return
+    this.config = { ...this.config, openCodeUrl: url, openCodePassword: password, openCodeUsername: "opencode" }
+    this.abortController?.abort()
+    this.connected = false
+    this.emitState()
+  }
+
   async request(path, options = {}) {
     const url = `${this.config.openCodeUrl}${path}`
     const headers = {
@@ -477,11 +485,6 @@ export class OpenCodeBridge extends EventEmitter {
   async describe() {
     const location = await this.request(queryWithLocation("/api/location", this.config.openCodeDirectory))
     return { path: { directory: location.directory }, project: location.project }
-  }
-
-  async selectSession(sid) {
-    // Terminal navigation belongs to the Pocket plugin, not the shared OpenCode server.
-    this.emit("select", sid)
   }
 
   async createSession(directory = "") {

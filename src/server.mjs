@@ -14,7 +14,7 @@ import { SSEClient, sseEvent } from "./sse-client.mjs"
 
 const config = loadConfig()
 const pluginToken = await loadPluginToken(config)
-const manager = new InstanceManager(config)
+const manager = new InstanceManager({ ...config, pluginToken })
 const notifications = new Notifications(config)
 await notifications.start()
 const publicDir = fileURLToPath(new URL("../public/", import.meta.url))
@@ -222,7 +222,7 @@ const server = http.createServer(async (req, res) => {
       const bridge = manager.bridge(decodeURIComponent(match[1]))
       const directory = typeof input.directory === "string" ? input.directory.trim() : ""
       const session = await bridge.createSession(directory)
-      await bridge.selectSession(session.id)
+      await manager.selectSession(decodeURIComponent(match[1]), session.id, typeof input.terminalId === "string" ? input.terminalId : "")
       return json(res, 201, session)
     }
 
@@ -280,7 +280,8 @@ const server = http.createServer(async (req, res) => {
 
     match = path.match(/^\/api\/instances\/([^/]+)\/sessions\/([^/]+)\/select$/)
     if (match && req.method === "POST") {
-      await manager.bridge(decodeURIComponent(match[1])).selectSession(decodeURIComponent(match[2]))
+      const input = await bodyJson(req)
+      await manager.selectSession(decodeURIComponent(match[1]), decodeURIComponent(match[2]), typeof input.terminalId === "string" ? input.terminalId : "")
       return json(res, 200, { ok: true })
     }
 
