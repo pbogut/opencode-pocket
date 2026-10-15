@@ -1,54 +1,37 @@
 import assert from "node:assert/strict"
-import { EventEmitter, once } from "node:events"
+import { once } from "node:events"
+import { mkdtemp, writeFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "bun:test"
-import { OpenCodeDiscovery, openCodeService } from "../src/discovery.mjs"
+import { OpenCodeDiscovery } from "../src/discovery.mjs"
 
-class FakeBrowser extends EventEmitter {
-  expire() {}
-  update() {}
-  stop() {}
-}
-
-class FakeBonjour {
-  constructor() { this.browser = new FakeBrowser() }
-  find(options, onup) {
-    this.options = options
-    this.onup = onup
-    return this.browser
+test("discovers the registered 2.0 daemon with private credentials and rejects stale owners", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pocket-discovery-"))
+  const file = join(directory, "service.json")
+  let pid = 123
+  let auth
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    auth = req.headers.get("authorization")
+    return Response.json({ version: "2.0.29", pid })
+  } })
+  const discovery = new OpenCodeDiscovery({ file })
+  try {
+    await writeFile(file, JSON.stringify({ url: server.url.origin, pid, password: "private" }))
+    const up = once(discovery, "up")
+    discovery.start()
+    assert.equal((await up)[0].url, server.url.origin)
+    assert.equal(auth, `Basic ${Buffer.from("opencode:private").toString("base64")}`)
+    const down = once(discovery, "down")
+    pid++
+    await discovery.scan()
+    assert.equal((await down)[0].pid, 123)
+    await writeFile(file, JSON.stringify({ url: "https://remote.example", pid }))
+    await discovery.scan()
+    assert.equal(discovery.endpoint, null)
+  } finally {
+    discovery.stop()
+    server.stop(true)
+    await rm(directory, { recursive: true, force: true })
   }
-  destroy() {}
-}
-
-test("recognizes local OpenCode HTTP advertisements", () => {
-  const local = new Set(["127.0.0.1", "192.0.2.10"])
-  assert.deepEqual(openCodeService({
-    name: "opencode-4123",
-    type: "http",
-    protocol: "tcp",
-    port: 4123,
-    addresses: ["192.0.2.10"],
-  }, local), { url: "http://127.0.0.1:4123", serviceName: "opencode-4123", port: 4123 })
-  assert.equal(openCodeService({ name: "printer", type: "http", port: 4123 }, local), null)
-  assert.equal(openCodeService({ name: "opencode-4123", type: "http", port: 9999 }, local), null)
-  assert.equal(openCodeService({
-    name: "opencode-4123",
-    type: "http",
-    port: 4123,
-    addresses: ["192.0.2.99"],
-  }, local), null)
-})
-
-test("emits live OpenCode endpoint additions and removals", async () => {
-  const discovery = new OpenCodeDiscovery({ Bonjour: FakeBonjour, addresses: new Set(["127.0.0.1"]) })
-  discovery.start()
-  const service = { name: "opencode-4567", type: "http", protocol: "tcp", port: 4567, addresses: ["127.0.0.1"] }
-
-  const up = once(discovery, "up")
-  discovery.bonjour.onup(service)
-  assert.equal((await up)[0].url, "http://127.0.0.1:4567")
-
-  const down = once(discovery, "down")
-  discovery.browser.emit("down", service)
-  assert.equal((await down)[0].serviceName, "opencode-4567")
-  discovery.stop()
 })

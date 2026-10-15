@@ -321,7 +321,7 @@ await manager.start()
 server.listen(config.port, config.host, () => {
   console.log(`OpenCode Pocket: http://${config.host}:${config.port}`)
   if (config.openCodeUrl) console.log(`OpenCode server: ${config.openCodeUrl}`)
-  if (config.discovery) console.log("OpenCode discovery: mDNS enabled")
+  if (config.discovery) console.log("OpenCode discovery: local 2.0 service registration")
   console.log(`OpenCode plugin token: ${config.pluginToken ? "environment" : config.pluginTokenFile}`)
   if (devMode) console.log("Live reload: enabled")
   if (!config.openCodePassword) console.log("OpenCode auth: none configured in Pocket")

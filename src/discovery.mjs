@@ -1,67 +1,56 @@
 import { EventEmitter } from "node:events"
-import { networkInterfaces } from "node:os"
-import { Bonjour } from "bonjour-service"
-
-const SERVICE_NAME = /^opencode-(\d+)$/
-
-function normalizeAddress(value) {
-  return value?.replace(/^::ffff:/, "").split("%")[0] || ""
-}
-
-export function localAddresses(interfaces = networkInterfaces()) {
-  const addresses = new Set(["127.0.0.1", "::1"])
-  for (const items of Object.values(interfaces)) {
-    for (const item of items || []) addresses.add(normalizeAddress(item.address))
-  }
-  return addresses
-}
-
-export function openCodeService(service, addresses = localAddresses()) {
-  const match = service?.type === "http" && service?.protocol !== "udp" && service?.name?.match(SERVICE_NAME)
-  if (!match || Number(service.port) !== Number(match[1])) return null
-  const advertised = [...(service.addresses || []), service.referer?.address].map(normalizeAddress).filter(Boolean)
-  if (advertised.length && !advertised.some((address) => addresses.has(address))) return null
-  return {
-    url: `http://127.0.0.1:${service.port}`,
-    serviceName: service.name,
-    port: Number(service.port),
-  }
-}
+import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
 export class OpenCodeDiscovery extends EventEmitter {
   constructor(options = {}) {
     super()
-    this.Bonjour = options.Bonjour || Bonjour
-    this.addresses = options.addresses || localAddresses()
-    this.bonjour = null
-    this.browser = null
+    this.file = options.file || join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", "service.json")
+    this.endpoint = null
     this.timer = null
+    this.running = false
+    this.scanning = false
+  }
+
+  async scan() {
+    if (this.scanning || !this.running) return
+    this.scanning = true
+    let endpoint = null
+    try {
+      const info = JSON.parse(await readFile(this.file, "utf8"))
+      const url = new URL(info.url)
+      const host = url.hostname.replace(/^\[|\]$/g, "")
+      if (url.protocol === "http:" && url.port && ["127.0.0.1", "localhost", "::1"].includes(host)) {
+        const headers = info.password ? { Authorization: `Basic ${Buffer.from(`opencode:${info.password}`).toString("base64")}` } : {}
+        const response = await fetch(`${url.origin}/api/info`, { headers, signal: AbortSignal.timeout(2000) })
+        const health = await response.json()
+        if (response.ok && /^2\./.test(health.version) && health.pid === info.pid) endpoint = { url: url.origin, password: info.password || "", pid: info.pid }
+      }
+    } catch (error) {
+      if (error.code && !["ENOENT", "ECONNREFUSED"].includes(error.code)) this.emit("error", new Error("Could not read the OpenCode service registration"))
+    } finally {
+      this.scanning = false
+    }
+    if (!this.running || JSON.stringify(endpoint) === JSON.stringify(this.endpoint)) return
+    const previous = this.endpoint
+    this.endpoint = endpoint
+    if (previous) this.emit("down", previous)
+    if (endpoint) this.emit("up", endpoint)
   }
 
   start() {
-    if (this.browser) return
-    this.bonjour = new this.Bonjour({}, (error) => this.emit("error", error))
-    this.browser = this.bonjour.find({ type: "http", protocol: "tcp" }, (service) => {
-      const endpoint = openCodeService(service, this.addresses)
-      if (endpoint) this.emit("up", endpoint)
-    })
-    this.browser.on("down", (service) => {
-      const endpoint = openCodeService(service, this.addresses)
-      if (endpoint) this.emit("down", endpoint)
-    })
-    this.timer = setInterval(() => {
-      this.browser?.expire()
-      this.browser?.update()
-    }, 5_000)
+    if (this.running) return
+    this.running = true
+    void this.scan()
+    this.timer = setInterval(() => void this.scan(), 3000)
     this.timer.unref?.()
   }
 
   stop() {
+    this.running = false
     clearInterval(this.timer)
     this.timer = null
-    this.browser?.stop()
-    this.browser = null
-    this.bonjour?.destroy()
-    this.bonjour = null
+    this.endpoint = null
   }
 }

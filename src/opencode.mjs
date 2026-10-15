@@ -123,9 +123,9 @@ export class OpenCodeBridge extends EventEmitter {
     return { Authorization: `Basic ${token}` }
   }
 
-  setEndpoint(url, password = this.config.openCodePassword) {
-    if (url === this.config.openCodeUrl && password === this.config.openCodePassword) return
-    this.config = { ...this.config, openCodeUrl: url, openCodePassword: password, openCodeUsername: "opencode" }
+  setEndpoint(url, password = this.config.openCodePassword, username = this.config.openCodeUsername) {
+    if (url === this.config.openCodeUrl && password === this.config.openCodePassword && username === this.config.openCodeUsername) return
+    this.config = { ...this.config, openCodeUrl: url, openCodePassword: password, openCodeUsername: username }
     this.abortController?.abort()
     this.connected = false
     this.emitState()
@@ -142,7 +142,7 @@ export class OpenCodeBridge extends EventEmitter {
     const response = await fetch(url, { signal: options.signal || AbortSignal.timeout(10_000), ...options, headers })
     if (!response.ok) {
       const detail = await response.text().catch(() => "")
-      throw new Error(`OpenCode ${options.method || "GET"} ${path} failed: ${response.status} ${detail}`.trim())
+      throw Object.assign(new Error(`OpenCode ${options.method || "GET"} ${path} failed: ${response.status} ${detail}`.trim()), { statusCode: response.status })
     }
     if (response.status === 204) return null
     const contentType = response.headers.get("content-type") || ""
@@ -177,7 +177,7 @@ export class OpenCodeBridge extends EventEmitter {
       if (!/^2\./.test(data?.version || "")) throw new Error("Pocket requires OpenCode 2.0 or newer in the 2.x series")
       return { ok: true, data }
     } catch (error) {
-      return { ok: false, error: String(error.message || error) }
+      return { ok: false, error: error.statusCode === 404 ? "Pocket requires OpenCode 2.0; this server does not expose the 2.0 API" : String(error.message || error) }
     }
   }
 
@@ -336,7 +336,7 @@ export class OpenCodeBridge extends EventEmitter {
       this.lastError = health.error
       this.emitState()
     }
-    await this.refresh().catch((error) => {
+    if (health.ok) await this.refresh().catch((error) => {
       this.lastError = String(error.message || error)
     })
     this.eventLoop().catch(() => {})

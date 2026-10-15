@@ -154,7 +154,7 @@ test("plugin disconnect keeps instances discovered from another source", async (
     openCodePassword: "",
     openCodeDirectory: "",
   }, { Bridge: FakeBridge })
-  const instance = await manager.add("http://127.0.0.1:4401", { source: "mdns" })
+  const instance = await manager.add("http://127.0.0.1:4401", { source: "service" })
   const reported = await manager.updateTuiState({
     serverUrl: "http://localhost:4401",
     route: "home",
@@ -165,19 +165,19 @@ test("plugin disconnect keeps instances discovered from another source", async (
   assert.equal(reported, instance)
   manager.removeTuiState({ serverUrl: "http://localhost:4401", instanceNonce: "nonce-shared" })
   assert.equal(manager.snapshot().instances.length, 1)
-  assert.equal(instance.source, "mdns")
+  assert.equal(instance.source, "service")
   assert.equal(instance.tui.connected, false)
   manager.stop()
 })
 
-test("manager removes stale mDNS instances after an offline grace period", async () => {
+test("manager removes stale service instances after an offline grace period", async () => {
   const manager = new InstanceManager({
     openCodeUrl: "",
     openCodeUsername: "opencode",
     openCodePassword: "",
     openCodeDirectory: "",
   }, { Bridge: FakeBridge })
-  const stale = await manager.add("http://127.0.0.1:4501", { source: "mdns" })
+  const stale = await manager.add("http://127.0.0.1:4501", { source: "service" })
   stale.bridge.connected = false
 
   manager.expireOfflineSources(1_000)
@@ -190,14 +190,14 @@ test("manager removes stale mDNS instances after an offline grace period", async
   manager.stop()
 })
 
-test("manager resets mDNS expiry after reconnect and preserves configured instances", async () => {
+test("manager resets service expiry after reconnect and preserves configured instances", async () => {
   const manager = new InstanceManager({
     openCodeUrl: "",
     openCodeUsername: "opencode",
     openCodePassword: "",
     openCodeDirectory: "",
   }, { Bridge: FakeBridge })
-  const recovered = await manager.add("http://127.0.0.1:4601", { source: "mdns" })
+  const recovered = await manager.add("http://127.0.0.1:4601", { source: "service" })
   recovered.bridge.connected = false
   manager.expireOfflineSources(1_000)
   recovered.bridge.connected = true
@@ -257,4 +257,17 @@ test("shared and standalone terminals keep independent routes and share one brid
     manager.stop()
     for (const relay of relays) relay.stop(true)
   }
+})
+
+test("closing the last terminal restores direct access to the discovered daemon", async () => {
+  const manager = new InstanceManager({ pluginToken: "relay-token" }, { Bridge: FakeBridge })
+  try {
+    const instance = await manager.add("http://127.0.0.1:4801", { source: "service", password: "daemon-password" })
+    await manager.updateTuiState({ serverUrl: instance.url, relayUrl: "http://127.0.0.1:4802", instanceNonce: "terminal", sequence: 1, route: "home" })
+    assert.equal(instance.bridge.config.openCodeUrl, "http://127.0.0.1:4802")
+    manager.removeTuiState({ serverUrl: instance.url, instanceNonce: "terminal", sequence: 2 })
+    assert.equal(instance.bridge.stopped, false)
+    assert.equal(instance.bridge.config.openCodeUrl, instance.url)
+    assert.equal(instance.bridge.config.openCodePassword, "daemon-password")
+  } finally { manager.stop() }
 })

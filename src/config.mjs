@@ -9,6 +9,7 @@ export function loadConfig(env = process.env) {
     openCodePassword: env.OPENCODE_PASSWORD || "",
     openCodeDirectory: env.OPENCODE_DIRECTORY || "",
     discovery: !["0", "false", "off"].includes((env.OPENCODE_DISCOVERY || "true").toLowerCase()),
+    openCodeServiceFile: env.OPENCODE_SERVICE_FILE || join(stateHome, "opencode", "service.json"),
     pluginToken: env.OPENCODE_POCKET_TOKEN || "",
     pluginTokenFile: env.OPENCODE_POCKET_TOKEN_FILE || join(stateHome, "opencode-pocket", "plugin-token"),
     pushPublicKey: env.OPENCODE_POCKET_VAPID_PUBLIC_KEY || "",

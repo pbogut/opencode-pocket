@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events"
 import { OpenCodeDiscovery } from "./discovery.mjs"
 import { OpenCodeBridge } from "./opencode.mjs"
 
-const MDNS_OFFLINE_TIMEOUT_MS = 30_000
+const SERVICE_OFFLINE_TIMEOUT_MS = 30_000
 
 export function instanceIdForUrl(url) {
   return createHash("sha256").update(url).digest("hex").slice(0, 12)
@@ -32,7 +32,7 @@ function invalidPluginReport(field) {
 }
 
 function primarySource(sources) {
-  return ["configured", "mdns", "plugin", "discovered"].find((source) => sources.has(source)) || "discovered"
+  return ["configured", "service", "plugin", "discovered"].find((source) => sources.has(source)) || "discovered"
 }
 
 export class InstanceManager extends EventEmitter {
@@ -40,15 +40,15 @@ export class InstanceManager extends EventEmitter {
     super()
     this.config = config
     this.Bridge = options.Bridge || OpenCodeBridge
-    this.discovery = options.discovery || new OpenCodeDiscovery()
+    this.discovery = options.discovery || new OpenCodeDiscovery({ file: config.openCodeServiceFile })
     this.instances = new Map()
     this.maintenanceTimer = null
     this.discovery.on("up", (endpoint) => {
-      this.add(endpoint.url, { source: "mdns", serviceName: endpoint.serviceName }).catch((error) => this.emit("error", error))
+      this.add(endpoint.url, { source: "service", password: endpoint.password }).catch((error) => this.emit("error", error))
     })
     this.discovery.on("down", (endpoint) => {
       const instance = this.instanceForUrl(endpoint.url)
-      if (instance) this.removeSource(instance, "mdns")
+      if (instance) this.removeSource(instance, "service")
     })
     this.discovery.on("error", (error) => this.emit("error", error))
   }
@@ -76,7 +76,11 @@ export class InstanceManager extends EventEmitter {
       existing.sources.add(source)
       existing.source = primarySource(existing.sources)
       if (metadata.serviceName) existing.serviceName = metadata.serviceName
-      if (source === "mdns" && addedSource) existing.offlineSince = null
+      if (metadata.password !== undefined) {
+        existing.directEndpoint = { url: normalizedUrl, password: metadata.password, username: "opencode" }
+        if (![...existing.terminals.values()].some((terminal) => terminal.connected)) existing.bridge.setEndpoint?.(normalizedUrl, metadata.password, "opencode")
+      }
+      if (source === "service" && addedSource) existing.offlineSince = null
       if (existing.source !== previousSource || existing.serviceName !== previousServiceName) this.emitState()
       return existing
     }
@@ -85,6 +89,7 @@ export class InstanceManager extends EventEmitter {
       ...this.config,
       openCodeUrl: metadata.relayUrl || normalizedUrl,
       ...(metadata.relayUrl ? { openCodeUsername: "opencode", openCodePassword: this.config.pluginToken } : {}),
+      ...(metadata.password !== undefined ? { openCodeUsername: "opencode", openCodePassword: metadata.password } : {}),
       openCodeDirectory: metadata.directory || this.config.openCodeDirectory,
     })
     const instance = {
@@ -98,6 +103,7 @@ export class InstanceManager extends EventEmitter {
       bridge,
       tui: null,
       terminals: new Map(),
+      directEndpoint: metadata.relayUrl ? null : { url: normalizedUrl, password: metadata.password ?? this.config.openCodePassword, username: metadata.password !== undefined ? "opencode" : this.config.openCodeUsername },
       offlineSince: null,
     }
     this.instances.set(id, instance)
@@ -125,7 +131,7 @@ export class InstanceManager extends EventEmitter {
   removeSource(instance, source) {
     if (!instance.sources.delete(source)) return false
     if (instance.sources.size === 0) return this.remove(instance.id)
-    if (source === "mdns") instance.serviceName = ""
+    if (source === "service") instance.serviceName = ""
     instance.source = primarySource(instance.sources)
     this.emitState()
     return true
@@ -238,7 +244,8 @@ export class InstanceManager extends EventEmitter {
     instance.tui = live[0] || [...instance.terminals.values()].at(-1) || null
     const current = live.find((item) => item.relayUrl === instance.bridge.config.openCodeUrl)
     const relay = current || live.find((item) => item.relayUrl)
-    if (relay?.relayUrl) instance.bridge.setEndpoint?.(relay.relayUrl, this.config.pluginToken)
+    if (relay?.relayUrl) instance.bridge.setEndpoint?.(relay.relayUrl, this.config.pluginToken, "opencode")
+    else if (instance.directEndpoint) instance.bridge.setEndpoint?.(instance.directEndpoint.url, instance.directEndpoint.password, instance.directEndpoint.username)
   }
 
   async selectSession(id, sid, terminalId = "") {
@@ -263,8 +270,8 @@ export class InstanceManager extends EventEmitter {
         continue
       }
       if (instance.offlineSince == null) instance.offlineSince = now
-      if (!instance.sources.has("mdns") || now - instance.offlineSince <= MDNS_OFFLINE_TIMEOUT_MS) continue
-      this.removeSource(instance, "mdns")
+      if (!instance.sources.has("service") || now - instance.offlineSince <= SERVICE_OFFLINE_TIMEOUT_MS) continue
+      this.removeSource(instance, "service")
     }
   }
 
