@@ -4,11 +4,11 @@ A mobile-first web control surface for OpenCode. It talks to OpenCode's HTTP API
 
 Current features:
 
-- discovers multiple local OpenCode instances through the optional TUI plugin or mDNS
+- discovers OpenCode's local shared server and private standalone servers reported by the CLI plugin
 - keeps sessions and requests isolated by OpenCode instance
 - shows working, retry, idle, blocked, and offline states in the toolbar summary and instance drawer
 - receives live conversation updates and shows history, reasoning, tool details, and diffs
-- answers structured questions and permission requests
+- answers typed forms and permission requests
 - sends follow-up prompts and aborts running sessions
 - creates and switches sessions, with optional OpenCode TUI synchronization
 - cycles directly through active sessions blocked on questions or permissions
@@ -21,7 +21,7 @@ Current features:
 
 ## Requirements
 
-- OpenCode 1.18.20 or newer for optional TUI synchronization
+- OpenCode 2.0.29 or newer in the 2.x series; OpenCode 1.x is no longer supported
 - a modern browser with EventSource support; service workers are needed for PWA shell caching
 - HTTPS or another secure context for phone-side PWA installation, notifications, and microphone access
 - Bun 1.3 or newer only when running from a source checkout or building a package
@@ -38,33 +38,23 @@ bun install --frozen-lockfile
 
 ## 1. Start OpenCode
 
-With the TUI plugin configured in step 3, start each interactive TUI with an ephemeral HTTP port:
+Start OpenCode normally:
 
 ```bash
-opencode --port 0
+opencode
 ```
 
-`--port 0` gives each TUI its own port. OpenCode 1.18.20 defaults to `--hostname 127.0.0.1`, so the API remains available only on the local machine. The authenticated plugin report tells Pocket which loopback port belongs to that TUI.
+OpenCode 2.0 starts or connects to a shared background server. Pocket discovers that server through `~/.local/state/opencode/service.json`, including its generated authentication credentials. With `XDG_STATE_HOME` set, it reads `$XDG_STATE_HOME/opencode/service.json`. Set `OPENCODE_SERVICE_FILE` for a different registration path.
 
-A shell wrapper keeps the port flag consistent:
+Private servers are supported too:
 
 ```bash
-op() {
-  command opencode --port 0 "$@"
-}
+opencode --standalone
 ```
 
-Each running TUI appears as a separate instance in Pocket. Session and request IDs are namespaced by instance, so overlapping IDs do not collide.
+Install the CLI plugin from step 3 to discover standalone terminals and synchronize session selection. Shared-server and standalone terminals can run together. Each terminal gets its own card, while terminals on the same server share one Pocket connection and event stream. Session and request IDs remain namespaced by server.
 
-### mDNS fallback
-
-Without the plugin, Pocket can still discover TUI instances over mDNS:
-
-```bash
-opencode --port 0 --mdns --hostname 127.0.0.1
-```
-
-Keep the explicit hostname when using `--mdns`. OpenCode changes the mDNS hostname default to `0.0.0.0`, which would otherwise listen on every network interface.
+No port flags or shell wrapper are required. Without the plugin, Pocket can control the shared server's sessions independently of terminal navigation.
 
 ### Static server fallback
 
@@ -72,23 +62,15 @@ Discovery is optional. Pocket can also connect to a fixed server:
 
 ```bash
 # Terminal 1
-opencode serve --hostname 127.0.0.1 --port 4096
+OPENCODE_PASSWORD='strong-password' opencode serve --hostname 127.0.0.1 --port 4096
 
 # Terminal 2
-OPENCODE_URL=http://127.0.0.1:4096 bun run start
+OPENCODE_URL=http://127.0.0.1:4096 OPENCODE_PASSWORD='strong-password' bun run start
 ```
 
-Set `OPENCODE_DISCOVERY=false` to disable mDNS. Authenticated reports from the optional TUI plugin are independent of this setting; omit the plugin as well if Pocket should use only `OPENCODE_URL`. A server started with `opencode serve` has no interactive TUI, so session selection remains independent.
+Set `OPENCODE_DISCOVERY=false` to disable service-file discovery. Authenticated reports from the CLI plugin are independent of this setting; omit the plugin as well if Pocket should use only `OPENCODE_URL`. A server started with `opencode serve` has no interactive TUI, so session selection remains independent.
 
-If OpenCode uses Basic auth, configure the same credentials in Pocket:
-
-```bash
-# Terminal 1
-OPENCODE_SERVER_PASSWORD='strong-password' opencode --port 0
-
-# Terminal 2
-OPENCODE_PASSWORD='strong-password' bun run start
-```
+Use the same password in both processes. If you omit it from `serve`, OpenCode generates a password and prints it at startup; configure that value in Pocket.
 
 ## 2. Configure Pocket
 
@@ -108,7 +90,7 @@ Open <http://127.0.0.1:8787>. Pocket listens only on loopback by default.
 
 ## 3. Enable TUI synchronization
 
-This step is optional. Without the plugin, Pocket can use mDNS or `OPENCODE_URL` to control sessions, but Pocket and each TUI choose sessions independently.
+This step enables terminal following and standalone discovery. Without the plugin, Pocket can use the local service registration or `OPENCODE_URL` to control sessions, but Pocket and each TUI choose sessions independently.
 
 Unless `OPENCODE_POCKET_TOKEN` is set, Pocket creates a private shared token on startup at:
 
@@ -118,18 +100,18 @@ Unless `OPENCODE_POCKET_TOKEN` is set, Pocket creates a private shared token on 
 
 When `XDG_STATE_HOME` is set, Pocket uses `$XDG_STATE_HOME/opencode-pocket/plugin-token` instead.
 
-Add the TUI plugin to `~/.config/opencode/tui.json`. While working from this checkout, use an absolute file URL:
+Add the CLI plugin to `~/.config/opencode/cli.json`. Use the package directory, not the `tui.js` file. While working from this checkout:
 
 ```json
 {
-  "$schema": "https://opencode.ai/tui.json",
-  "plugin": [
-    [
-      "file:///absolute/path/to/opencode-pocket/packages/opencode-pocket-plugin/tui.js",
-      {
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": [
+    {
+      "package": "file:///absolute/path/to/opencode-pocket/packages/opencode-pocket-plugin",
+      "options": {
         "pocketUrl": "http://127.0.0.1:8787"
       }
-    ]
+    }
   ]
 }
 ```
@@ -138,42 +120,45 @@ To report the same TUI to production and development Pocket processes, use `pock
 
 ```json
 {
-  "$schema": "https://opencode.ai/tui.json",
-  "plugin": [
-    [
-      "file:///absolute/path/to/opencode-pocket/packages/opencode-pocket-plugin/tui.js",
-      {
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": [
+    {
+      "package": "file:///absolute/path/to/opencode-pocket/packages/opencode-pocket-plugin",
+      "options": {
         "pocketUrls": [
           "http://127.0.0.1:8787",
           "http://127.0.0.1:8788"
         ]
       }
-    ]
+    }
   ]
 }
 ```
 
 Each target has an independent queue, timeout, and retry schedule, so an unavailable development server does not interrupt production reports. The existing singular `pocketUrl` and `url` options remain supported.
 
-If the plugin package is installed from the package registry, replace the file URL with `"opencode-pocket-plugin/tui"`.
+For a published 2.0-compatible plugin package, use its package name as `package`; OpenCode resolves its `./tui` export automatically.
 
 The plugin and Pocket use the same default token path. To override it, set `OPENCODE_POCKET_TOKEN_FILE` for both processes or add `"tokenFile"` to the plugin options. You may instead provide the token directly through `OPENCODE_POCKET_TOKEN` to both processes.
 
-Quit and restart OpenCode after changing `tui.json`; OpenCode loads TUI plugins only at startup. Start the TUI with `--port 0`. The plugin registers its loopback server directly with Pocket, so `--mdns` is not required. If the TUI exposes only its internal URL, the plugin shows one warning and waits instead of sending invalid reports to Pocket.
+Quit and restart OpenCode after installing the plugin. OpenCode 2.0 can hot-reload local plugin changes, and the plugin preserves terminal identity across reloads. It retries when Pocket or its token file is initially unavailable.
+
+The plugin starts a token-authenticated loopback relay through its connected OpenCode client. This lets Pocket use a standalone server without copying its generated password. Only local HTTP OpenCode servers are registered. Browser snapshots never contain relay addresses or credentials.
 
 When synchronization is active:
 
 - the TUI-selected session is marked `In TUI`
 - opening a Pocket session selects it in that TUI
 - the session drawer lists the 10 newest root sessions and creates sessions in the current session's directory when that metadata is available, otherwise using `OPENCODE_DIRECTORY` or OpenCode's default
-- TUI navigation updates Pocket only while Pocket is following that instance
-- opening an instance follows its current TUI session, or selects its newest root session when the TUI is home
+- TUI navigation updates Pocket only while Pocket is following that terminal
+- opening a terminal card follows its current session, or selects the server's newest root session when the TUI is home
 - returning a followed TUI to its home screen returns Pocket to the empty conversation landing
-- background instances update their markers without taking over Pocket navigation
+- other terminals update their markers without taking over Pocket navigation
+- closing one terminal leaves other terminals connected; when possible, Pocket switches to another relay or back to the shared daemon's direct connection
 
 ## Using Pocket
 
-Opening Pocket without a session selected shows the empty conversation landing. Use `Select instance` or the menu button to open the instance drawer. The drawer shows one card per OpenCode instance, representing its active root session: the session selected in a connected TUI when available, otherwise its newest root session. Offline instances and instances without an active session remain visible but cannot be opened. Cards can be sorted by path, recency, or status.
+Opening Pocket without a session selected shows the empty conversation landing. Use `Select instance` or the menu button to open the instance drawer. The drawer shows one card per connected terminal, representing its active root session. Servers without a connected terminal have one card for their newest root session. Cards without an available session remain visible but cannot be opened. Cards can be sorted by path, recency, or status.
 
 From a conversation:
 
@@ -194,7 +179,7 @@ Dictation appends interim and final speech to the current draft and never sends 
 
 The instance drawer's Settings button opens notification controls and the quick message editor. Each quick message has a name, prompt, and OpenCode mode. Quick messages are stored in `localStorage`, so they persist across browser restarts but remain local to that browser and Pocket origin. A quick message whose mode is unavailable in the current session remains visible but cannot be sent.
 
-Model selections are tracked independently for each instance, session, and mode. An unsent browser selection remains local to that browser. After a PWA or TUI submits a real user message, the model recorded on that message becomes authoritative for the mode; OpenCode-generated synthetic continuation messages are ignored.
+Model selections are tracked independently for each server, session, and mode. An unsent browser selection remains local to that browser. Pocket follows the current session's agent and model, and associates real user prompts with the provider step that received them. Synthetic continuation messages do not replace a browser selection.
 
 Image prompts support JPEG, PNG, WebP, and GIF. A message can contain up to four images, with a 5 MiB limit per image and a 10 MiB combined limit. The browser also limits unsent image drafts across all sessions in the current tab to 10 MiB. Images remain attached while switching sessions in the current browser tab, but unlike text drafts they are not stored across reloads. Models explicitly marked as lacking image input are unavailable while images are attached and cannot receive image prompts.
 
@@ -224,7 +209,7 @@ The service worker caches the application shell for reloads with a network-first
 
 ## Arch Linux Package
 
-The included `opencode-pocket-git` PKGBUILD installs Pocket as a per-user service while preserving host loopback, mDNS, and the shared plugin token path. Build and install it with:
+The included `opencode-pocket-git` PKGBUILD installs Pocket as a per-user service with access to the local service registration and shared plugin token path. Build and install it with:
 
 ```bash
 make arch-install
@@ -241,10 +226,13 @@ systemctl --user status opencode-pocket
 journalctl --user -u opencode-pocket -f
 ```
 
-The package installs the TUI plugin at `/usr/lib/opencode-pocket/plugin/tui.js`. Use this file URL in `tui.json`:
+The package installs the CLI plugin and relay in `/usr/lib/opencode-pocket/plugin`. Use this directory in `cli.json`:
 
 ```json
-"file:///usr/lib/opencode-pocket/plugin/tui.js"
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": [{ "package": "file:///usr/lib/opencode-pocket/plugin" }]
+}
 ```
 
 The service and direct launcher both load `~/.config/opencode-pocket/env`. The package only installs examples under `/usr/share/doc/opencode-pocket/`; it never writes into a user's home directory. `make config` creates user copies with mode `0600` and preserves any existing files.
@@ -253,11 +241,12 @@ The service and direct launcher both load `~/.config/opencode-pocket/env`. The p
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENCODE_DISCOVERY` | `true` | Enable mDNS discovery; `0`, `false`, and `off` disable it |
+| `OPENCODE_DISCOVERY` | `true` | Discover the local shared service; `0`, `false`, and `off` disable it |
+| `OPENCODE_SERVICE_FILE` | `~/.local/state/opencode/service.json` | OpenCode service registration, relative to `XDG_STATE_HOME` by default |
 | `OPENCODE_URL` | empty | Add a fixed OpenCode server alongside discovered instances |
-| `OPENCODE_USERNAME` | `opencode` | Basic auth username used for all OpenCode instances |
-| `OPENCODE_PASSWORD` | empty | Basic auth password used for all OpenCode instances |
-| `OPENCODE_DIRECTORY` | empty | Global directory default/fallback for OpenCode requests |
+| `OPENCODE_USERNAME` | `opencode` | Basic auth username for a configured fixed server |
+| `OPENCODE_PASSWORD` | empty | Basic auth password for a configured fixed server |
+| `OPENCODE_DIRECTORY` | empty | Optional session-list directory filter and directory fallback |
 | `OPENCODE_POCKET_TOKEN` | empty | Explicit TUI plugin bearer token |
 | `OPENCODE_POCKET_TOKEN_FILE` | XDG state path | Shared TUI plugin token file |
 | `OPENCODE_POCKET_VAPID_SUBJECT` | `mailto:opencode-pocket@localhost` | Web Push VAPID contact subject |
@@ -279,7 +268,7 @@ The service and direct launcher both load `~/.config/opencode-pocket/env`. The p
 
 The TUI plugin accepts `OPENCODE_POCKET_URL`, which defaults to `http://127.0.0.1:8787`, or a comma-separated `OPENCODE_POCKET_URLS` list. Plugin options override these with `pocketUrls`, singular `pocketUrl`, or the `url` alias. The `tokenFile` option overrides the shared token path.
 
-Basic auth and `OPENCODE_DIRECTORY` are global Pocket settings; per-instance credentials and directory defaults are not currently supported. Session metadata still takes precedence when Pocket knows the session's directory.
+Discovered shared servers use credentials from their private registration file. CLI relays use Pocket's shared plugin token. `OPENCODE_USERNAME` and `OPENCODE_PASSWORD` configure the fixed-server fallback. Session metadata takes precedence over `OPENCODE_DIRECTORY` for location-scoped catalogs and new sessions.
 
 Herdr is not required. It can be added later as an optional source of process metadata without replacing direct OpenCode discovery or control.
 
@@ -317,14 +306,15 @@ DELETE /api/plugin/tui-state
 
 Important request and response details:
 
-- `POST /api/refresh` refreshes known instances; it does not restart or force an mDNS scan
-- `POST .../sessions` accepts optional `{ "directory": "..." }`, selects the created session in OpenCode, and returns `201`
+- `POST /api/refresh` refreshes known servers; service discovery polls independently
+- `POST .../sessions` accepts optional `{ "directory": "...", "terminalId": "..." }`, selects the created session in the specified terminal, and returns `201`
 - `GET .../messages?limit=N` defaults to 100 messages and caps the limit at 300
 - `POST .../messages` accepts optional text and images as `{ "text": "...", "agent": "optional-mode", "model": { "providerID": "openai", "modelID": "gpt-5.6-sol", "variant": "optional" }, "images": [{ "mime": "image/png", "filename": "screen.png", "url": "data:image/png;base64,..." }] }` and returns `202`; at least text or one image is required
 - `GET .../models` returns sanitized metadata, including context limits, for connected, non-deprecated models; provider credentials, pricing, and model options are never exposed
 - `GET .../diff` requires the `messageId` query parameter
 - `POST .../agent` requires `{ "agent": "mode-name" }`
-- question replies require `{ "answers": [...] }`
+- `POST .../select` accepts `{ "terminalId": "..." }`; omitting it selects a terminal only when exactly one is connected
+- form replies use the question endpoint with `{ "answer": { "field-key": "value" } }`; values may be strings, numbers, booleans, or string arrays
 - permission replies require `{ "response": "once" }`, `"always"`, or `"reject"`
 - `/api/events` emits state snapshots and normalized OpenCode agent and TUI events over SSE
 
@@ -332,13 +322,11 @@ The browser never receives the OpenCode password or plugin token. The plugin end
 
 ## OpenCode compatibility notes
 
-OpenCode is actively changing its server protocol. Pocket keeps OpenCode-facing code isolated in `src/opencode.mjs`, accepts both `properties` and `data` event envelopes, and accepts several request ID spellings.
+Pocket targets OpenCode 2.x and has been exercised against 2.0.29. Protocol handling lives in `src/opencode.mjs`; `src/opencode-message.mjs` translates the transcript into Pocket's presentation format. The browser uses Pocket's API, not OpenCode's API directly.
 
-OpenCode may add synthetic user-role messages when it compacts a long conversation and continues work. Pocket hides parts marked `synthetic` and excludes fully synthetic messages from model reconciliation, while preserving user-authored parts that share a message with synthetic metadata.
+OpenCode 2.0 shares a database across its server processes, but active executions, forms, and permission requests belong to the process handling them. Pocket keeps server identity in every session/request key and sends replies through that server's connection. An event ID is distinct from the permission request ID carried in its data.
 
-Directory routing matters. Question and permission replies include the directory learned from the session. Some OpenCode builds can return 200 without unblocking the correct project instance when the directory is omitted.
-
-Some OpenCode 1.17.x builds cannot reliably resolve permissions created by an interactive TUI turn through a separate HTTP server because the paths can use separate pending stores. Running the TUI itself with the Pocket wrapper flags avoids that split by exposing the same process Pocket controls.
+Catalog reads use the session's location. Session actions use session-scoped endpoints. Pocket reconciles missed events after reconnecting and preserves newer live changes when an earlier HTTP refresh finishes late.
 
 ## Deliberately not in v0.1
 

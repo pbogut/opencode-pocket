@@ -17,9 +17,10 @@
 - `bin/opencode-pocket.mjs` resolves and loads an XDG environment profile before dynamically importing `src/server.mjs`. `bun run start` uses `~/.config/opencode-pocket/env`; `bun run dev` passes `--dev` and uses `env.dev`.
 - `src/server.mjs` is the executable hand-written HTTP server: static files, browser API routes, SSE broadcasting, live reload, and shutdown. Importing it starts the service.
 - `src/instances.mjs` owns multi-instance discovery and namespaces OpenCode state. Never treat a session or request ID as globally unique; keep the instance ID in API paths and browser state keys.
-- Keep OpenCode protocol compatibility in `src/opencode.mjs`. It normalizes changing event envelopes and ID spellings and adds directory query parameters required for correctly routing questions and permissions.
+- Target OpenCode 2.x in `src/opencode.mjs`; `src/opencode-message.mjs` translates its transcript into Pocket's presentation format. Catalogs use `location[directory]`; actions use session-scoped endpoints. Permission request IDs are in event data, not the event's top-level ID.
 - `public/` is served directly as native browser modules in source mode and embedded unchanged in the standalone executable through `src/public-assets.mjs`. `public/app.js` uses delegated events and string rendering; pure browser-state logic lives in small sibling modules so Bun tests can cover it.
-- `packages/opencode-pocket-plugin/` is a separate publishable package. Its TUI reporter and tests have their own scripts even though the root test command also includes `tui.test.js`.
+- `packages/opencode-pocket-plugin/` is a separate publishable package. Its CLI reporter and authenticated loopback relay use OpenCode's public 2.0 client. Configure the package directory in `cli.json`, not a direct `tui.js` entry. Root tests include all plugin tests; plugin-only scripts also remain available.
+- Keep server and terminal identities separate. One bridge/event stream serves all terminals on a shared server, while standalone terminals have private servers. Discovery reads the XDG OpenCode service registration and must never start or stop the user's daemon. Relay addresses and credentials must not reach browser snapshots.
 
 ## Frontend and PWA traps
 
