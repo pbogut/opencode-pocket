@@ -1669,15 +1669,15 @@ function updateAgentNavigation() {
   const content = app.querySelector("[data-agent-drawer-content]")
   if (!radar || !overlay || !content) return
   const instances = state.snapshot.instances || []
+  const cards = terminalCards(instances, state.snapshot.sessions)
   overlay.hidden = !state.agentDrawerOpen && !agentSwipe?.active
-  const { counts } = agentSummary(instances)
+  const { counts } = agentSummary(cards)
   overlay.querySelector("[data-agent-drawer-summary]").textContent = [
     counts.working ? `${counts.working} working` : "",
     counts.blocked ? `${counts.blocked} blocked` : "",
     counts.idle ? `${counts.idle} idle` : "",
     counts.offline ? `${counts.offline} offline` : "",
   ].filter(Boolean).join(" · ") || "No instances"
-  const cards = terminalCards(instances, state.snapshot.sessions)
   const radarHtml = renderAgentSummary(cards)
   const drawerHtml = renderAgentList(cards)
   const key = `${radarHtml}\n${drawerHtml}`

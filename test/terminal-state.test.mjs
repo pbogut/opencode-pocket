@@ -23,3 +23,15 @@ test("shared-server cards represent each terminal without duplicating session id
   assert.deepEqual(cards.map((card) => [card.id, card.activeSessionId]), [["shared", "root"], ["shared", "root"], ["standalone", undefined]])
   assert.notEqual(cards[0].terminalId, cards[1].terminalId)
 })
+
+test("a terminal on its home screen offers the newest session instead of a sibling's selection", () => {
+  const instance = { id: "shared", activeSessionId: "old", terminals: [
+    { instanceNonce: "a", connected: true, route: "session", sessionId: "old" },
+    { instanceNonce: "b", connected: true, route: "home" },
+  ] }
+  const cards = terminalCards([instance], [
+    { instanceId: "shared", id: "old", time: { updated: 1 } },
+    { instanceId: "shared", id: "new", time: { updated: 2 } },
+  ])
+  assert.deepEqual(cards.map((card) => card.activeSessionId), ["old", "new"])
+})
