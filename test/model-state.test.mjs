@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "bun:test"
-import { conversationUsage, isStaleObservation, isSyntheticUserMessage, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "../public/model-state.js"
+import { composerModel, conversationUsage, isStaleObservation, isSyntheticUserMessage, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "../public/model-state.js"
 
 test("latest models are tracked independently per mode", () => {
   const models = latestModels([
@@ -81,6 +81,14 @@ test("image support only rejects explicit unsupported models", () => {
   assert.equal(supportsImages({ supportsImages: true }), true)
   assert.equal(supportsImages({ supportsImages: false }), false)
   assert.equal(supportsImages(null), true)
+})
+
+test("the current session model follows TUI switches while preserving unsent local choices", () => {
+  const session = { agent: "build", model: { providerID: "server", id: "new", variant: "high" } }
+  const old = { providerID: "server", modelID: "old", local: false }
+  assert.deepEqual(composerModel(old, session, "build"), { providerID: "server", modelID: "new", variant: "high" })
+  assert.deepEqual(composerModel({ ...old, local: true }, session, "build"), { providerID: "server", modelID: "old" })
+  assert.deepEqual(composerModel(old, session, "plan"), { providerID: "server", modelID: "old" })
 })
 
 test("conversation usage matches the latest completed OpenCode assistant response", () => {

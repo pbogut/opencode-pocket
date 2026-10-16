@@ -1,7 +1,7 @@
 import { completionId, completionTag, isVisibleSession } from "./notification-state.js"
 import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
 import { createEventStream, createLatestRequest } from "./event-stream.js"
-import { conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "./model-state.js"
+import { composerModel, conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "./model-state.js"
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
@@ -313,6 +313,10 @@ function reconcileTuiRoute() {
 
 function applySnapshot(snapshot) {
   state.serverOffline = false
+  for (const session of snapshot.sessions) {
+    const previous = sessionFor(session.instanceId, session.id)
+    if (session.agent && session.agent !== previous?.agent) state.selectedAgents.set(conversationKey(session.instanceId, session.id), session.agent)
+  }
   state.snapshot = snapshot
   const navigated = reconcileTuiRoute()
   if (!navigated) render()
@@ -509,7 +513,7 @@ async function loadAgents() {
     state.agentSessionId = key
     const available = new Set(state.agents.map((agent) => agent.name))
     const remembered = state.selectedAgents.get(key)
-    const inferred = agentFromMessages()
+    const inferred = sessionFor(iid, sid)?.agent || agentFromMessages()
     const selected = available.has(remembered) ? remembered : available.has(inferred) ? inferred : state.agents[0]?.name
     if (selected) state.selectedAgents.set(key, selected)
     state.renderedAgents = ""
@@ -1452,10 +1456,7 @@ function currentModel() {
   const agent = selectedAgent()
   if (!agent) return null
   const selected = state.selectedModels.get(modelSelectionKey(state.routeInstanceId, state.routeSessionId, agent))
-  if (selected?.providerID && selected?.modelID) {
-    return { providerID: selected.providerID, modelID: selected.modelID, ...(selected.variant ? { variant: selected.variant } : {}) }
-  }
-  return state.agents.find((item) => item.name === agent)?.model || null
+  return composerModel(selected, sessionFor(state.routeInstanceId, state.routeSessionId), agent, state.agents.find((item) => item.name === agent)?.model)
 }
 
 function catalogModel(ref = currentModel()) {

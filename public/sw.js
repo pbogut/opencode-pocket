@@ -1,4 +1,4 @@
-const CACHE = "opencode-pocket-v51"
+const CACHE = "opencode-pocket-v52"
 const ACK_CACHE = "opencode-pocket-notification-acks-v1"
 const ASSETS = ["/", "/styles.css", "/app.js", "/agent-sort.js", "/event-stream.js", "/form-state.js", "/model-state.js", "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/terminal-state.js", "/manifest.webmanifest", "/icon.svg"]
 const acknowledgedCompletions = new Set()

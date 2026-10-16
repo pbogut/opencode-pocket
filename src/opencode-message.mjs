@@ -12,11 +12,12 @@ export function conversationMessages(messages, session = {}) {
   let model = null
   let prompt = ""
   let turn = ""
+  let waitingUsers = []
   const result = []
   for (const message of messages) {
     if (message.type === "agent-switched") agent = message.agent
     if (message.type === "model-switched") model = message.model
-    if (message.type === "idle") { turn = ""; continue }
+    if (message.type === "idle") { turn = ""; waitingUsers = []; continue }
     if (message.type === "user") { prompt = message.id; turn ||= prompt }
     const info = {
       id: message.id,
@@ -31,6 +32,18 @@ export function conversationMessages(messages, session = {}) {
       info.model = { providerID: selected.providerID, modelID: selected.id, ...(selected.variant ? { variant: selected.variant } : {}) }
       info.providerID = selected.providerID
       info.modelID = selected.id
+    }
+    if (message.type === "user") waitingUsers.push(info)
+    if (message.type === "assistant") {
+      // A page can start after the selection records. The next provider step
+      // still identifies the agent/model that actually received each prompt.
+      for (const user of waitingUsers) {
+        if (info.agent) user.agent = info.agent
+        if (info.model) user.model = info.model
+      }
+      waitingUsers = []
+      agent = info.agent || agent
+      model = message.model || model
     }
     let parts = []
     if (message.type === "user") {

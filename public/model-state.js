@@ -55,6 +55,12 @@ export function supportsImages(model) {
   return model?.supportsImages !== false
 }
 
+export function composerModel(selected, session, agent, fallback) {
+  const active = session?.agent === agent && session.model
+  const serverModel = active ? { providerID: active.providerID, modelID: active.id, ...(active.variant ? { variant: active.variant } : {}) } : null
+  return modelRef(selected?.local ? selected : serverModel || selected || fallback)
+}
+
 function finiteNumber(value) {
   const number = Number(value)
   return Number.isFinite(number) ? Math.max(0, number) : 0

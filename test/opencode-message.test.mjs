@@ -1,6 +1,7 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
 import { conversationMessages } from "../src/opencode-message.mjs"
+import { latestModels } from "../public/model-state.js"
 
 test("2.0 transcript preserves tools, reasoning, attachments and turn boundaries", () => {
   const messages = conversationMessages([
@@ -26,4 +27,16 @@ test("2.0 transcript preserves tools, reasoning, attachments and turn boundaries
   assert.equal(messages[2].parts[1].state.output, "/project")
   assert.deepEqual(messages[2].parts[2].files, ["src/file.js"])
   assert.equal(messages[4].info.parentID, "u3")
+})
+
+test("a paginated transcript derives prompt selections from provider steps without attributing synthetic input", () => {
+  const messages = conversationMessages([
+    { id: "u1", type: "user", text: "First", time: { created: 1 } },
+    { id: "u2", type: "user", text: "Steered", time: { created: 2 } },
+    { id: "a", type: "assistant", agent: "build", model: { providerID: "openai", id: "model", variant: "high" }, content: [] },
+    { id: "s", type: "synthetic", text: "Continue", time: { created: 3 } },
+    { id: "a2", type: "assistant", agent: "plan", model: { providerID: "other", id: "other" }, content: [] },
+  ])
+  assert.deepEqual(latestModels(messages).get("build"), { providerID: "openai", modelID: "model", variant: "high", messageId: "u2", created: 2 })
+  assert.equal(latestModels(messages).has("plan"), false)
 })
