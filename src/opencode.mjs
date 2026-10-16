@@ -37,7 +37,7 @@ export function normalizeEvent(event) {
     type, sessionId: sid, requestId: requestId(data),
     request: permissionRequest(data), raw: event,
   }
-  if (type === "session.execution.started" || type === "session.retry.scheduled") return {
+  if (["session.execution.started", "session.step.started", "session.retry.scheduled"].includes(type)) return {
     type: "session.status", sessionId: sid,
     status: type === "session.retry.scheduled" ? { type: "retry", attempt: data.attempt, next: data.at, message: data.error?.message } : { type: "busy" }, raw: event,
   }
@@ -46,7 +46,7 @@ export function normalizeEvent(event) {
     failed: type !== "session.execution.succeeded", raw: event,
   }
   if (["session.renamed", "session.moved", "session.agent.selected", "session.model.selected", "session.usage.updated"].includes(type)) return {
-    type: "session.updated", sessionId: sid, raw: event,
+    type: "session.updated", sessionId: sid, data, raw: event,
   }
   if (sid && type.startsWith("session.") && !["session.created", "session.deleted"].includes(type)) return {
     type: type === "session.step.ended" && data.files?.length ? "message.part" : "message.updated",
@@ -115,6 +115,11 @@ export class OpenCodeBridge extends EventEmitter {
     this.lastError = null
     this.lastEventAt = 0
     this.sessionRefreshes = new Map()
+    this.revision = 0
+    this.changes = new Map()
+    this.deletedSessions = new Set()
+    this.endpointGeneration = 0
+    this.refreshPromise = null
   }
 
   authHeaders() {
@@ -126,6 +131,8 @@ export class OpenCodeBridge extends EventEmitter {
   setEndpoint(url, password = this.config.openCodePassword, username = this.config.openCodeUsername) {
     if (url === this.config.openCodeUrl && password === this.config.openCodePassword && username === this.config.openCodeUsername) return
     this.config = { ...this.config, openCodeUrl: url, openCodePassword: password, openCodeUsername: username }
+    this.endpointGeneration++
+    this.refreshPromise = null
     this.abortController?.abort()
     this.connected = false
     this.emitState()
@@ -181,7 +188,29 @@ export class OpenCodeBridge extends EventEmitter {
     }
   }
 
+  changed(kind, id) {
+    this.changes.set(`${kind}:${id}`, ++this.revision)
+  }
+
+  reconcile(map, entries, kind, revision) {
+    const next = new Map(entries)
+    for (const id of new Set([...map.keys(), ...next.keys()])) {
+      if ((this.changes.get(`${kind}:${id}`) || 0) > revision) continue
+      if (next.has(id)) map.set(id, next.get(id))
+      else map.delete(id)
+    }
+  }
+
   async refresh() {
+    if (this.refreshPromise) return this.refreshPromise
+    const pending = this.refreshSnapshot().finally(() => { if (this.refreshPromise === pending) this.refreshPromise = null })
+    this.refreshPromise = pending
+    return pending
+  }
+
+  async refreshSnapshot() {
+    const revision = this.revision
+    const generation = this.endpointGeneration
     const directory = this.config.openCodeDirectory
     const sessionPath = queryWithDirectory("/api/session?limit=200", directory)
     const [sessions, statuses] = await Promise.all([
@@ -189,16 +218,17 @@ export class OpenCodeBridge extends EventEmitter {
       this.request("/api/session/active"),
     ])
 
-    this.sessions.clear()
-    for (const item of sessions) if (item?.id) this.sessions.set(item.id, sessionInfo(item))
-    this.statuses.clear()
-    for (const sid of Object.keys(statuses?.data || {})) this.statuses.set(sid, { type: "busy" })
+    if (generation !== this.endpointGeneration) return
+    this.reconcile(this.sessions, sessions.filter((item) => item?.id).map((item) => [item.id, sessionInfo(item)]), "session", revision)
+    this.reconcile(this.statuses, Object.keys(statuses?.data || {}).map((sid) => [sid, { type: "busy" }]), "status", revision)
 
     await this.refreshPending()
     this.emitState()
   }
 
   async refreshPending() {
+    const revision = this.revision
+    const generation = this.endpointGeneration
     const directories = new Set([this.config.openCodeDirectory].filter(Boolean))
     for (const session of this.sessions.values()) {
       if (session?.directory) directories.add(session.directory)
@@ -220,8 +250,9 @@ export class OpenCodeBridge extends EventEmitter {
         if (id) permissions.set(id, item)
       }
     }
-    this.questions = questions
-    this.permissions = permissions
+    if (generation !== this.endpointGeneration) return
+    this.reconcile(this.questions, questions, "question", revision)
+    this.reconcile(this.permissions, permissions, "permission", revision)
   }
 
   snapshot() {
@@ -261,36 +292,51 @@ export class OpenCodeBridge extends EventEmitter {
     const previousStatus = event.sessionId ? this.statuses.get(event.sessionId) : null
     const sessionLifecycle = event.type === "session.created" || event.type === "session.updated" || event.type === "session.deleted"
     let stateChanged = false
+    if (raw.type === "server.connected") void this.refresh().catch(() => {})
     if (event.sessionId && !this.sessions.has(event.sessionId) && !sessionLifecycle) {
       // Session metadata is authoritative and cheap enough to refresh when a previously unseen session appears.
       this.refreshSession(event.sessionId).catch(() => {})
     }
 
-    if ((event.type === "session.created" || event.type === "session.updated") && event.session?.id) {
-      this.sessions.set(event.session.id, event.session)
-      stateChanged = true
-    } else if (event.type === "session.created" || event.type === "session.updated") {
+    if (event.type === "session.created" || event.type === "session.updated") {
+      this.deletedSessions.delete(event.sessionId)
+      this.changed("session", event.sessionId)
+      const current = this.sessions.get(event.sessionId)
+      if (current && event.data) {
+        const { agent, model, title, cost, tokens, location } = event.data
+        const updates = Object.fromEntries(Object.entries({ agent, model, title, cost, tokens, location }).filter(([, value]) => value !== undefined))
+        this.sessions.set(event.sessionId, sessionInfo({ ...current, ...updates }))
+        stateChanged = true
+      }
       this.refreshSession(event.sessionId).catch(() => {})
     } else if (event.type === "session.deleted" && event.sessionId) {
+      this.deletedSessions.add(event.sessionId)
+      this.changed("session", event.sessionId)
+      this.changed("status", event.sessionId)
       this.sessions.delete(event.sessionId)
       this.statuses.delete(event.sessionId)
       this.suppressedCompletions.delete(event.sessionId)
-      for (const [id, item] of this.questions) if (sessionId(item) === event.sessionId) this.questions.delete(id)
-      for (const [id, item] of this.permissions) if (sessionId(item) === event.sessionId) this.permissions.delete(id)
+      for (const [id, item] of this.questions) if (sessionId(item) === event.sessionId) { this.changed("question", id); this.questions.delete(id) }
+      for (const [id, item] of this.permissions) if (sessionId(item) === event.sessionId) { this.changed("permission", id); this.permissions.delete(id) }
       stateChanged = true
     } else if (event.type === "question.asked" && event.requestId) {
+      this.changed("question", event.requestId)
       this.questions.set(event.requestId, event.request)
       stateChanged = true
     } else if ((event.type === "question.replied" || event.type === "question.rejected") && event.requestId) {
+      this.changed("question", event.requestId)
       this.questions.delete(event.requestId)
       stateChanged = true
     } else if (event.type === "permission.asked" && event.requestId) {
+      this.changed("permission", event.requestId)
       this.permissions.set(event.requestId, event.request)
       stateChanged = true
     } else if (event.type === "permission.replied" && event.requestId) {
+      this.changed("permission", event.requestId)
       this.permissions.delete(event.requestId)
       stateChanged = true
     } else if (event.type === "session.status" && event.sessionId) {
+      this.changed("status", event.sessionId)
       if (event.failed) this.suppressedCompletions.add(event.sessionId)
       if (event.status?.type === "idle") this.statuses.delete(event.sessionId)
       else {
@@ -298,6 +344,10 @@ export class OpenCodeBridge extends EventEmitter {
         this.statuses.set(event.sessionId, event.status)
       }
       stateChanged = true
+      if (event.status?.type === "idle") {
+        this.changed("session", event.sessionId)
+        void this.refreshSession(event.sessionId).catch(() => {})
+      }
     } else if (event.type === "session.error" && event.sessionId) {
       this.suppressedCompletions.add(event.sessionId)
     }
@@ -318,12 +368,21 @@ export class OpenCodeBridge extends EventEmitter {
 
   async refreshSession(sid) {
     if (!sid || this.sessionRefreshes.has(sid)) return this.sessionRefreshes.get(sid)
-    const pending = this.request(`/api/session/${encodeURIComponent(sid)}`).then((response) => {
-      if (response?.data?.id) {
-        this.sessions.set(sid, sessionInfo(response.data))
-        this.emitState()
+    const generation = this.endpointGeneration
+    const pending = (async () => {
+      while (!this.deletedSessions.has(sid) && generation === this.endpointGeneration) {
+        const revision = this.changes.get(`session:${sid}`)
+        const response = await this.request(`/api/session/${encodeURIComponent(sid)}`)
+        if (generation !== this.endpointGeneration || this.deletedSessions.has(sid)) return
+        if (revision !== this.changes.get(`session:${sid}`)) continue
+        if (response?.data?.id) {
+          this.changed("session", sid)
+          this.sessions.set(sid, sessionInfo(response.data))
+          this.emitState()
+        }
+        return
       }
-    }).finally(() => this.sessionRefreshes.delete(sid))
+    })().finally(() => this.sessionRefreshes.delete(sid))
     this.sessionRefreshes.set(sid, pending)
     return pending
   }
@@ -344,6 +403,8 @@ export class OpenCodeBridge extends EventEmitter {
 
   stop() {
     this.running = false
+    this.endpointGeneration++
+    this.refreshPromise = null
     this.abortController?.abort()
   }
 
@@ -378,7 +439,6 @@ export class OpenCodeBridge extends EventEmitter {
         this.emitState()
         await sleep(backoff)
         backoff = Math.min(backoff * 2, 10_000)
-        await this.refresh().catch(() => {})
       }
     }
   }
@@ -492,6 +552,8 @@ export class OpenCodeBridge extends EventEmitter {
     const response = await this.request("/api/session", { method: "POST", body: JSON.stringify(cwd ? { location: { directory: cwd } } : {}) })
     const session = response.data && sessionInfo(response.data)
     if (!session?.id) throw new Error("OpenCode returned an invalid session")
+    this.deletedSessions.delete(session.id)
+    this.changed("session", session.id)
     this.sessions.set(session.id, session)
     this.emitState()
     return session
@@ -536,6 +598,7 @@ export class OpenCodeBridge extends EventEmitter {
     const sid = sessionId(question)
     const path = `/api/session/${encodeURIComponent(sid)}/form/${encodeURIComponent(id)}/reply`
     const result = await this.request(path, { method: "POST", body: JSON.stringify({ answer }) })
+    this.changed("question", id)
     this.questions.delete(id)
     this.emitState()
     return result
@@ -546,6 +609,7 @@ export class OpenCodeBridge extends EventEmitter {
     const sid = sessionId(question)
     const path = `/api/session/${encodeURIComponent(sid)}/form/${encodeURIComponent(id)}`
     const result = await this.request(path, { method: "DELETE" })
+    this.changed("question", id)
     this.questions.delete(id)
     this.emitState()
     return result
@@ -557,6 +621,7 @@ export class OpenCodeBridge extends EventEmitter {
       `/api/session/${encodeURIComponent(sid)}/permission/${encodeURIComponent(id)}/reply`,
       { method: "POST", body: JSON.stringify({ decision: response }) },
     )
+    this.changed("permission", id)
     this.permissions.delete(id)
     this.emitState()
     return result

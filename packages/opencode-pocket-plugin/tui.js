@@ -69,8 +69,10 @@ async function setup(api) {
   let serverUrl
   let token
   let discoveryTimer
+  let discoveryPromise
   let relay
-  let warnedMissingPort = false
+  let relayToken
+  let warnedRemoteServer = false
   const targets = config.pocketUrls.map((pocketUrl) => ({ pocketUrl, queue: [], sending: false }))
   let current = routeState(api.ui.router.current())
   let currentKey = JSON.stringify(current)
@@ -112,7 +114,6 @@ async function setup(api) {
     target.sending = true
     target.flushPromise = (async () => {
       try {
-        token ||= await loadToken()
         if (!token) throw new Error("Pocket plugin token is empty")
         while (!disposed && target.queue.length > 0) {
           const item = target.queue[0]
@@ -120,7 +121,6 @@ async function setup(api) {
           if (target.queue[0] === item) target.queue.shift()
         }
       } catch {
-        token = undefined
         if (!disposed && !target.retryTimer) {
           target.retryTimer = setTimeout(() => {
             target.retryTimer = undefined
@@ -142,29 +142,41 @@ async function setup(api) {
     }
   }
 
-  const discover = async () => {
-    try {
-      const health = await api.client.server.info()
-      serverUrl = healthOrigin(health)
-      if (!serverUrl && !warnedMissingPort) {
-        warnedMissingPort = true
-        api.ui.toast.show({
-          title: "OpenCode Pocket",
-          message: "Pocket requires a local OpenCode 2.0 server.",
-          variant: "warning",
-          duration: 8_000,
-        })
+  const discover = () => {
+    if (disposed || discoveryPromise) return discoveryPromise || Promise.resolve()
+    clearTimeout(discoveryTimer)
+    discoveryTimer = undefined
+    discoveryPromise = (async () => {
+      try {
+        const health = await api.client.server.info({ signal: AbortSignal.timeout(2_000) })
+        if (disposed) return
+        serverUrl = healthOrigin(health)
+        if (!serverUrl && !warnedRemoteServer) {
+          warnedRemoteServer = true
+          api.ui.toast.show({
+            title: "OpenCode Pocket",
+            message: "Pocket requires a local OpenCode 2.0 server.",
+            variant: "warning",
+            duration: 8_000,
+          })
+        }
+        const nextToken = await loadToken()
+        if (disposed) return
+        if (!nextToken) throw new Error("Pocket plugin token is empty")
+        if (serverUrl && (!relay || relayToken !== nextToken)) {
+          relay?.close()
+          relay = await startRelay(api, nextToken)
+          relayToken = nextToken
+        }
+        token = nextToken
+      } catch {
+        serverUrl = undefined
       }
-      token ||= await loadToken()
-      if (serverUrl && token && !relay) relay = await startRelay(api, token)
-    } catch {
-      serverUrl = undefined
-    }
-    if (serverUrl && relay) {
-      for (const target of targets) void flush(target)
-      return
-    }
-    if (!disposed) discoveryTimer = setTimeout(() => void discover(), RETRY_MS)
+      if (disposed) return
+      if (serverUrl && relay) enqueue(current)
+      else discoveryTimer = setTimeout(() => void discover(), RETRY_MS)
+    })().finally(() => { discoveryPromise = undefined })
+    return discoveryPromise
   }
 
   enqueue(current)
@@ -183,7 +195,7 @@ async function setup(api) {
     }
   }, ROUTE_POLL_MS)
 
-  const heartbeat = setInterval(() => { enqueue(current); if (!discoveryTimer) void discover() }, HEARTBEAT_MS)
+  const heartbeat = setInterval(() => void discover(), HEARTBEAT_MS)
 
   return async () => {
     disposed = true
@@ -193,6 +205,7 @@ async function setup(api) {
     for (const target of targets) {
       clearTimeout(target.retryTimer)
     }
+    await discoveryPromise
     await Promise.allSettled(targets.map((target) => target.flushPromise).filter(Boolean))
     relay?.close()
 

@@ -271,3 +271,17 @@ test("closing the last terminal restores direct access to the discovered daemon"
     assert.equal(instance.bridge.config.openCodePassword, "daemon-password")
   } finally { manager.stop() }
 })
+
+test("a terminal moving to a restarted daemon retires its old connection and rejects delayed reports", async () => {
+  const manager = new InstanceManager({}, { Bridge: FakeBridge })
+  try {
+    const report = { serverUrl: "http://127.0.0.1:4901", instanceNonce: "moving", sequence: 1, route: "home" }
+    const old = await manager.updateTuiState(report)
+    const current = await manager.updateTuiState({ ...report, serverUrl: "http://127.0.0.1:4902", sequence: 2 })
+    assert.equal(old.bridge.stopped, true)
+    assert.equal(manager.snapshot().instances.length, 1)
+    await manager.updateTuiState(report)
+    assert.equal(manager.snapshot().instances.length, 1)
+    assert.equal(manager.snapshot().instances[0].id, current.id)
+  } finally { manager.stop() }
+})

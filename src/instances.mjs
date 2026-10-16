@@ -42,6 +42,7 @@ export class InstanceManager extends EventEmitter {
     this.Bridge = options.Bridge || OpenCodeBridge
     this.discovery = options.discovery || new OpenCodeDiscovery({ file: config.openCodeServiceFile })
     this.instances = new Map()
+    this.reportSequences = new Map()
     this.maintenanceTimer = null
     this.discovery.on("up", (endpoint) => {
       this.add(endpoint.url, { source: "service", password: endpoint.password }).catch((error) => this.emit("error", error))
@@ -187,10 +188,17 @@ export class InstanceManager extends EventEmitter {
     if (report.relayUrl && !relayUrl) throw invalidPluginReport("relayUrl")
     if (!instanceNonce) throw invalidPluginReport("instanceNonce")
     if (!Number.isSafeInteger(sequence) || sequence < 1) throw invalidPluginReport("sequence")
+    if (sequence <= (this.reportSequences.get(instanceNonce) || 0)) return this.instanceForPluginUrl(serverUrl)
+    this.reportSequences.set(instanceNonce, sequence)
+    for (const owner of [...this.instances.values()]) {
+      if (this.instanceForPluginUrl(serverUrl) === owner || !owner.terminals.get(instanceNonce)?.connected) continue
+      this.removeTuiState({ serverUrl: owner.url, instanceNonce })
+    }
     const instance = await this.add(serverUrl, { source: "plugin", relayUrl })
     const previous = instance.terminals.get(instanceNonce)
     if (previous?.instanceNonce === instanceNonce && sequence <= previous.sequence) return instance
-    const changed = !previous?.connected || previous.instanceNonce !== instanceNonce || previous.route !== route || previous.sessionId !== sessionId
+    const directory = typeof report.directory === "string" ? report.directory : ""
+    const changed = !previous?.connected || previous.instanceNonce !== instanceNonce || previous.route !== route || previous.sessionId !== sessionId || previous.relayUrl !== relayUrl || previous.directory !== directory
     const terminal = {
       connected: true,
       route,
@@ -199,7 +207,7 @@ export class InstanceManager extends EventEmitter {
       sequence,
       pluginVersion: typeof report.pluginVersion === "string" ? report.pluginVersion : "",
       lastSeenAt: Date.now(),
-      directory: typeof report.directory === "string" ? report.directory : "",
+      directory,
       relayUrl,
     }
     instance.terminals.set(instanceNonce, terminal)
@@ -216,6 +224,7 @@ export class InstanceManager extends EventEmitter {
     const instance = this.instanceForPluginUrl(report?.serverUrl)
     const terminal = instance?.terminals.get(report.instanceNonce)
     if (!terminal || report.sequence && report.sequence <= terminal.sequence) return false
+    if (report.sequence) this.reportSequences.set(report.instanceNonce, Math.max(this.reportSequences.get(report.instanceNonce) || 0, report.sequence))
     terminal.connected = false
     terminal.lastSeenAt = Date.now()
     this.updateTerminalConnection(instance)

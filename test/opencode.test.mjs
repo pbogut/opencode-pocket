@@ -62,3 +62,50 @@ test("session collection follows cursors without retaining first-page ordering",
   assert.deepEqual(await bridge.pages("/api/session?order=desc"), [{ id: "a" }, { id: "b" }])
   assert.equal(paths[1], "/api/session?cursor=opaque")
 })
+
+test("slow refreshes do not undo live status transitions or resurrect answered permissions", async () => {
+  const bridge = new OpenCodeBridge({})
+  bridge.sessions.set("ses_1", { id: "ses_1" })
+  let resolveActive
+  let resolvePermissions
+  bridge.request = async (path) => {
+    if (path.includes("/session?")) return { data: [{ id: "ses_1" }], cursor: {} }
+    if (path === "/api/session/active") return new Promise((resolve) => { resolveActive = resolve })
+    if (path === "/api/form") return { data: [] }
+    if (path === "/api/permission/request") return new Promise((resolve) => { resolvePermissions = resolve })
+    return { data: { id: "ses_1" } }
+  }
+  const pending = bridge.refresh()
+  bridge.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_1" } })
+  resolveActive({ data: {} })
+  while (!resolvePermissions) await Bun.sleep(0)
+  bridge.handleEvent({ type: "permission.replied", data: { requestID: "per_1", sessionID: "ses_1" } })
+  resolvePermissions({ data: [{ id: "per_1", sessionID: "ses_1" }] })
+  await pending
+  assert.equal(bridge.statuses.get("ses_1").type, "busy")
+  assert.equal(bridge.permissions.has("per_1"), false)
+})
+
+test("a session deleted during its metadata read cannot reappear", async () => {
+  const bridge = new OpenCodeBridge({})
+  let resolve
+  bridge.request = () => new Promise((done) => { resolve = done })
+  const pending = bridge.refreshSession("ses_1")
+  bridge.handleEvent({ type: "session.deleted", data: { sessionID: "ses_1" } })
+  resolve({ data: { id: "ses_1" } })
+  await pending
+  assert.equal(bridge.sessions.has("ses_1"), false)
+})
+
+test("a provider step leaves retry state and execution completion refreshes session metadata", async () => {
+  const bridge = new OpenCodeBridge({})
+  bridge.sessions.set("ses_1", { id: "ses_1" })
+  bridge.request = async () => ({ data: { id: "ses_1", cost: 1.25, outcome: "succeeded" } })
+  bridge.handleEvent({ type: "session.retry.scheduled", data: { sessionID: "ses_1", attempt: 1 } })
+  assert.equal(bridge.statuses.get("ses_1").type, "retry")
+  bridge.handleEvent({ type: "session.step.started", data: { sessionID: "ses_1" } })
+  assert.equal(bridge.statuses.get("ses_1").type, "busy")
+  bridge.handleEvent({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } })
+  await bridge.refreshSession("ses_1")
+  assert.equal(bridge.sessions.get("ses_1").cost, 1.25)
+})

@@ -103,3 +103,29 @@ test("an unavailable Pocket target does not block other targets or disposal", as
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test("missing-token recovery continues probing the server after discovery succeeds", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pocket-plugin-recover-"))
+  const tokenFile = join(directory, "token")
+  const reports = []
+  const pocket = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    reports.push(await req.json())
+    return Response.json({ ok: true })
+  } })
+  const api = context({ pocketUrl: pocket.url.origin, tokenFile })
+  let serverUrl = "http://127.0.0.1:4321"
+  api.client.server.info = async () => ({ version: "2.0.29", urls: [serverUrl] })
+  const dispose = await plugin.setup(api)
+  try {
+    await Bun.sleep(50)
+    await writeFile(tokenFile, "token")
+    await waitFor(() => reports.some((report) => report.serverUrl === serverUrl))
+    serverUrl = "http://127.0.0.1:4322"
+    await waitFor(() => reports.some((report) => report.serverUrl === serverUrl), 6500)
+    assert.equal(new Set(reports.map((report) => report.instanceNonce)).size, 1)
+  } finally {
+    await dispose()
+    pocket.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 10000)
