@@ -83,7 +83,7 @@ test("bridge performs the OpenCode 2.0 control loop", async () => {
     assert.deepEqual(calls.find((call) => call.path.endsWith("/permission/per_live/reply")).body, { decision: "once" })
     await bridge.sendMessage("ses_1", "Continue", "build", [{ mime: "image/png", filename: "shot.png", url: "data:image/png;base64,AAAA" }], { providerID: "openai", modelID: "model", variant: "high" })
     assert.deepEqual(calls.find((call) => call.path === "/api/session/ses_1/model").body, { model: { providerID: "openai", id: "model", variant: "high" } })
-    assert.deepEqual(calls.find((call) => call.path.endsWith("/prompt")).body, { text: "Continue", files: [{ mime: "image/png", name: "shot.png", data: "AAAA", source: { type: "inline" } }] })
+    assert.deepEqual(calls.find((call) => call.path.endsWith("/prompt")).body, { text: "Continue", files: [{ name: "shot.png", uri: "data:image/png;base64,AAAA" }] })
     await bridge.abortSession("ses_1")
     assert.equal(calls.find((call) => call.path.endsWith("/interrupt")).query.get("resume"), "false")
     for (const stream of [...streams]) stream.close()

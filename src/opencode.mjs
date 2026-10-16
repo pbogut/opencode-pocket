@@ -566,7 +566,7 @@ export class OpenCodeBridge extends EventEmitter {
     })
     const body = {
       text,
-      ...(images.length ? { files: images.map(({ mime, filename, url }) => ({ mime, name: filename, data: url.slice(url.indexOf(",") + 1), source: { type: "inline" } })) } : {}),
+      ...(images.length ? { files: images.map(({ filename, url }) => ({ name: filename, uri: url })) } : {}),
     }
     return this.request(`/api/session/${encodeURIComponent(sid)}/prompt`, {
       method: "POST",
