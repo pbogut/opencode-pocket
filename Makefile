@@ -59,6 +59,7 @@ arch-package: verify
 
 arch-install: arch-package
 	sudo pacman -U "$(ARCH_ROOT)"/packages/opencode-pocket-git-*.pkg.tar.zst
+	systemctl --user restart opencode-pocket.service
 
 arch-check: arch-package
 	@command -v "$(NAMCAP)" >/dev/null || { printf 'namcap is required for arch-check\n' >&2; exit 1; }
