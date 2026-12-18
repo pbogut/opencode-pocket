@@ -6,21 +6,24 @@ import { join } from "node:path"
 import { test } from "bun:test"
 import { OpenCodeDiscovery } from "../src/discovery.mjs"
 
-test("discovers the registered 2.0 daemon with private credentials and rejects stale owners", async () => {
+test.each(["127.0.0.1", "0.0.0.0"])("discovers the daemon registered on %s via loopback and rejects stale owners", async (host) => {
   const directory = await mkdtemp(join(tmpdir(), "pocket-discovery-"))
   const file = join(directory, "service.json")
   let pid = 123
   let auth
+  let requestHost
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
     auth = req.headers.get("authorization")
+    requestHost = req.headers.get("host")
     return Response.json({ version: "2.0.29", pid })
   } })
   const discovery = new OpenCodeDiscovery({ file })
   try {
-    await writeFile(file, JSON.stringify({ url: server.url.origin, pid, password: "private" }))
+    await writeFile(file, JSON.stringify({ url: `http://${host}:${server.port}`, pid, password: "private" }))
     const up = once(discovery, "up")
     discovery.start()
     assert.equal((await up)[0].url, server.url.origin)
+    assert.equal(requestHost, server.url.host)
     assert.equal(auth, `Basic ${Buffer.from("opencode:private").toString("base64")}`)
     const down = once(discovery, "down")
     pid++

@@ -20,6 +20,7 @@ export class OpenCodeDiscovery extends EventEmitter {
     try {
       const info = JSON.parse(await readFile(this.file, "utf8"))
       const url = new URL(info.url)
+      if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1"
       const host = url.hostname.replace(/^\[|\]$/g, "")
       if (url.protocol === "http:" && url.port && ["127.0.0.1", "localhost", "::1"].includes(host)) {
         const headers = info.password ? { Authorization: `Basic ${Buffer.from(`opencode:${info.password}`).toString("base64")}` } : {}
