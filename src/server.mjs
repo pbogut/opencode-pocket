@@ -219,10 +219,8 @@ const server = http.createServer(async (req, res) => {
     let match = path.match(/^\/api\/instances\/([^/]+)\/sessions$/)
     if (match && req.method === "POST") {
       const input = await bodyJson(req)
-      const bridge = manager.bridge(decodeURIComponent(match[1]))
       const directory = typeof input.directory === "string" ? input.directory.trim() : ""
-      const session = await bridge.createSession(directory)
-      await manager.selectSession(decodeURIComponent(match[1]), session.id, typeof input.terminalId === "string" ? input.terminalId : "")
+      const session = await manager.createSession(decodeURIComponent(match[1]), directory, typeof input.terminalId === "string" ? input.terminalId : "")
       return json(res, 201, session)
     }
 

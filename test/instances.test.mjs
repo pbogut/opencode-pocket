@@ -22,7 +22,7 @@ class FakeBridge extends EventEmitter {
       connected: this.connected,
       lastError: null,
       lastEventAt: 0,
-      sessions: [{ id: "ses_shared", title: this.config.openCodeUrl }],
+      sessions: [{ id: "ses_shared", title: this.config.openCodeUrl, directory: "/work" }],
       questions: [{ id: "que_shared", sessionID: "ses_shared" }],
       permissions: [{ id: "per_shared", sessionID: "ses_shared" }],
     }
@@ -37,8 +37,10 @@ test("active session prefers the TUI route and ignores subagent sessions", () =>
   ]
 
   assert.equal(activeSessionId(sessions, { connected: true, route: "session", sessionId: "ses_old" }), "ses_old")
-  assert.equal(activeSessionId(sessions, { connected: true, route: "session", sessionId: "ses_child" }), "ses_new")
-  assert.equal(activeSessionId(sessions, { connected: true, route: "home" }), "ses_new")
+  assert.equal(activeSessionId(sessions, { connected: true, route: "session", sessionId: "ses_child" }), "ses_old")
+  assert.equal(activeSessionId(sessions, { connected: true, route: "home" }), "")
+  assert.equal(activeSessionId(sessions, { connected: true, route: "session", sessionId: "missing" }), "")
+  assert.equal(activeSessionId(sessions, { connected: false, route: "home" }), "ses_new")
   assert.equal(activeSessionId([{ id: "ses_child", parentId: "ses_parent" }], null), "")
 })
 
@@ -97,6 +99,13 @@ test("manager tracks current TUI routes and rejects stale reports", async () => 
     sequence: 1,
   })
   assert.equal(instance.tui.sessionId, "ses_new")
+
+  const renamed = once(manager, "state")
+  await manager.updateTuiState({
+    serverUrl: instance.url, route: "session", sessionId: "ses_new", instanceNonce: "nonce-1",
+    sequence: 3, terminalLabel: "Project / oc-1",
+  })
+  assert.equal((await renamed)[0].instances[0].terminals[0].terminalLabel, "Project / oc-1")
 
   manager.expireTuiStates(instance.tui.lastSeenAt + 12_001)
   assert.equal(instance.tui.connected, false)
@@ -229,8 +238,8 @@ test("shared and standalone terminals keep independent routes and share one brid
   const manager = new InstanceManager({ pluginToken: "private-token" }, { Bridge: FakeBridge })
   try {
     const first = await manager.updateTuiState({ serverUrl: "http://127.0.0.1:4701", relayUrl: relays[0].url.origin, instanceNonce: "first", sequence: 1, route: "session", sessionId: "ses_first" })
-    const second = await manager.updateTuiState({ serverUrl: "http://127.0.0.1:4701", relayUrl: relays[1].url.origin, instanceNonce: "second", sequence: 1, route: "session", sessionId: "ses_second" })
-    const standalone = await manager.updateTuiState({ serverUrl: "http://127.0.0.1:4702", relayUrl: relays[2].url.origin, instanceNonce: "standalone", sequence: 1, route: "home" })
+    const second = await manager.updateTuiState({ serverUrl: "http://127.0.0.1:4701", relayUrl: relays[1].url.origin, instanceNonce: "second", sequence: 1, route: "session", sessionId: "ses_second", directory: "/work" })
+    const standalone = await manager.updateTuiState({ serverUrl: "http://127.0.0.1:4702", relayUrl: relays[2].url.origin, instanceNonce: "standalone", sequence: 1, route: "home", directory: "/work" })
     assert.equal(first, second)
     assert.notEqual(first, standalone)
     assert.equal(manager.snapshot().instances.length, 2)
@@ -238,17 +247,24 @@ test("shared and standalone terminals keep independent routes and share one brid
     assert.equal(manager.snapshot().instances[0].terminals.length, 2)
     assert.equal(JSON.stringify(manager.snapshot()).includes("relayUrl"), false)
     assert.equal(JSON.stringify(manager.snapshot()).includes("private-token"), false)
-    await manager.selectSession(first.id, "ses_target", "second")
+    await assert.rejects(manager.selectSession(standalone.id, "ses_shared", "standalone"), { statusCode: 409 })
+    await assert.rejects(manager.selectSession(first.id, "missing", "second"), { statusCode: 409 })
+    await manager.selectSession(first.id, "ses_shared", "second")
     assert.equal(selected[0].name, "second")
-    assert.deepEqual(selected[0].body, { sessionId: "ses_target" })
+    assert.deepEqual(selected[0].body, { sessionId: "ses_shared" })
     assert.equal(selected[0].authorization, `Basic ${Buffer.from("opencode:private-token").toString("base64")}`)
-    await manager.selectSession(first.id, "ses_target")
+    await assert.rejects(manager.selectSession(first.id, "ses_shared"), { statusCode: 400 })
     assert.equal(selected.length, 1)
     manager.removeTuiState({ serverUrl: first.url, instanceNonce: "first", sequence: 2 })
     assert.equal(first.bridge.stopped, false)
     assert.equal(first.bridge.config.openCodeUrl, relays[1].url.origin)
     assert.equal(first.terminals.get("second").sessionId, "ses_second")
-    await manager.selectSession(first.id, "ses_target", "second")
+    await assert.rejects(manager.selectSession(first.id, "ses_shared"), { statusCode: 400 })
+    assert.equal(selected.length, 1)
+    first.bridge.createSession = async (directory) => ({ id: "ses_shared", directory })
+    assert.equal((await manager.createSession(first.id, "", "second")).directory, "/work")
+    assert.equal(selected.length, 2)
+    assert.equal((await manager.createSession(first.id, "/other")).directory, "/other")
     assert.equal(selected.length, 2)
     manager.removeTuiState({ serverUrl: first.url, instanceNonce: "second", sequence: 2 })
     assert.equal(first.bridge.stopped, true)
@@ -257,6 +273,18 @@ test("shared and standalone terminals keep independent routes and share one brid
     manager.stop()
     for (const relay of relays) relay.stop(true)
   }
+})
+
+test("a stale picker cannot create or select sessions outside the terminal directory", async () => {
+  const manager = new InstanceManager({}, { Bridge: FakeBridge })
+  try {
+    const instance = await manager.updateTuiState({
+      serverUrl: "http://127.0.0.1:4703", relayUrl: "http://127.0.0.1:4704", instanceNonce: "a",
+      sequence: 1, route: "session", sessionId: "ses_other", directory: "/other",
+    })
+    await assert.rejects(manager.selectSession(instance.id, "ses_shared", "a"), { statusCode: 409 })
+    await assert.rejects(manager.createSession(instance.id, "/work", "a"), { statusCode: 409 })
+  } finally { manager.stop() }
 })
 
 test("closing the last terminal restores direct access to the discovered daemon", async () => {

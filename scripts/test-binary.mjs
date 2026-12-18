@@ -47,7 +47,7 @@ try {
 
   const assets = [
     "/", "/index.html", "/styles.css", "/app.js", "/agent-sort.js", "/model-state.js",
-    "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/sw.js",
+    "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/terminal-state.js", "/sw.js",
     "/manifest.webmanifest", "/icon.svg",
   ]
   for (const path of assets) {

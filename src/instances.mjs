@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { OpenCodeDiscovery } from "./discovery.mjs"
 import { OpenCodeBridge } from "./opencode.mjs"
+import { terminalRootId } from "../public/terminal-state.js"
 
 const SERVICE_OFFLINE_TIMEOUT_MS = 30_000
 
@@ -10,10 +11,10 @@ export function instanceIdForUrl(url) {
 }
 
 export function activeSessionId(sessions, tui) {
+  if (tui?.connected) return terminalRootId(tui, sessions)
   const topLevel = (Array.isArray(sessions) ? sessions : [])
     .filter((session) => session?.id && !session.parentID && !session.parentId)
     .sort((a, b) => (b?.time?.updated || b?.time?.created || 0) - (a?.time?.updated || a?.time?.created || 0))
-  if (tui?.connected && tui.route === "session" && topLevel.some((session) => session.id === tui.sessionId)) return tui.sessionId
   return topLevel[0]?.id || ""
 }
 
@@ -198,7 +199,9 @@ export class InstanceManager extends EventEmitter {
     const previous = instance.terminals.get(instanceNonce)
     if (previous?.instanceNonce === instanceNonce && sequence <= previous.sequence) return instance
     const directory = typeof report.directory === "string" ? report.directory : ""
-    const changed = !previous?.connected || previous.instanceNonce !== instanceNonce || previous.route !== route || previous.sessionId !== sessionId || previous.relayUrl !== relayUrl || previous.directory !== directory
+    const terminalLabel = typeof report.terminalLabel === "string" ? report.terminalLabel.trim().slice(0, 256) : ""
+    const changed = !previous?.connected || previous.route !== route || previous.sessionId !== sessionId
+      || previous.relayUrl !== relayUrl || previous.directory !== directory || previous.terminalLabel !== terminalLabel
     const terminal = {
       connected: true,
       route,
@@ -208,6 +211,7 @@ export class InstanceManager extends EventEmitter {
       pluginVersion: typeof report.pluginVersion === "string" ? report.pluginVersion : "",
       lastSeenAt: Date.now(),
       directory,
+      terminalLabel,
       relayUrl,
     }
     instance.terminals.set(instanceNonce, terminal)
@@ -257,13 +261,31 @@ export class InstanceManager extends EventEmitter {
     else if (instance.directEndpoint) instance.bridge.setEndpoint?.(instance.directEndpoint.url, instance.directEndpoint.password, instance.directEndpoint.username)
   }
 
-  async selectSession(id, sid, terminalId = "") {
-    const instance = this.get(id)
-    if (!instance) throw new Error(`OpenCode instance not found: ${id}`)
-    const live = [...instance.terminals.values()].filter((item) => item.connected)
-    const terminal = terminalId ? live.find((item) => item.instanceNonce === terminalId) : live.length === 1 ? live[0] : null
-    if (!terminalId && !terminal) return
-    if (!terminal?.relayUrl) throw new Error("The selected terminal is no longer connected")
+  sessionTerminal(id, terminalId, { sessionId, directory }) {
+    if (!terminalId) throw Object.assign(new Error("A terminal ID is required"), { statusCode: 400 })
+    const terminal = this.get(id)?.terminals.get(terminalId)
+    if (!terminal?.connected || !terminal.relayUrl || terminal.route !== "session" || !terminal.sessionId) {
+      throw Object.assign(new Error("The selected terminal is no longer in a session"), { statusCode: 409 })
+    }
+    const sessions = this.bridge(id).snapshot().sessions
+    const directoryOf = (sid) => sessions.find((session) => session.id === sid)?.directory
+    const current = terminal.directory || directoryOf(terminal.sessionId)
+    const target = sessionId ? directoryOf(sessionId) : directory || current
+    if (!current || current !== target) {
+      throw Object.assign(new Error("Choose a session in the terminal's directory"), { statusCode: 409 })
+    }
+    return { terminal, directory: current }
+  }
+
+  async createSession(id, directory, terminalId) {
+    const target = terminalId ? this.sessionTerminal(id, terminalId, { directory }) : null
+    const session = await this.bridge(id).createSession(target?.directory ?? directory)
+    if (terminalId) await this.selectSession(id, session.id, terminalId)
+    return session
+  }
+
+  async selectSession(id, sid, terminalId) {
+    const { terminal } = this.sessionTerminal(id, terminalId, { sessionId: sid })
     const response = await fetch(`${terminal.relayUrl}/pocket/select`, {
       method: "POST",
       headers: { Authorization: `Basic ${Buffer.from(`opencode:${this.config.pluginToken}`).toString("base64")}`, "Content-Type": "application/json" },

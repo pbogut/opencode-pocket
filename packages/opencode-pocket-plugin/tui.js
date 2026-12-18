@@ -1,7 +1,9 @@
+import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+import { promisify } from "node:util"
 import { startRelay } from "./relay.js"
 
 const PLUGIN_VERSION = "0.1.0"
@@ -9,6 +11,18 @@ const DEFAULT_POCKET_URL = "http://127.0.0.1:8787"
 const ROUTE_POLL_MS = 150
 const HEARTBEAT_MS = 5_000
 const RETRY_MS = 750
+const run = promisify(execFile)
+
+export async function herdrLabel(terminalId, execute = run) {
+  if (!terminalId) return ""
+  try {
+    const { stdout } = await execute("hc", ["ls", "--json"], { timeout: 1_000 })
+    const terminal = JSON.parse(stdout).terminals.find((item) => item.address === terminalId)
+    return typeof terminal?.where === "string" ? terminal.where.trim() : ""
+  } catch {
+    return ""
+  }
+}
 
 function expandHome(value, home) {
   if (value === "~") return home
@@ -72,6 +86,8 @@ async function setup(api) {
   let discoveryPromise
   let relay
   let relayToken
+  let terminalLabel = ""
+  let labelRefreshAt = 0
   let warnedRemoteServer = false
   const targets = config.pocketUrls.map((pocketUrl) => ({ pocketUrl, queue: [], sending: false }))
   let current = routeState(api.ui.router.current())
@@ -85,7 +101,7 @@ async function setup(api) {
 
   const report = (state) => {
     updateIdentity((draft) => { draft.sequence++ })
-    return { ...state, instanceNonce: identity.nonce, sequence: identity.sequence, pluginVersion: PLUGIN_VERSION }
+    return { ...state, terminalLabel, instanceNonce: identity.nonce, sequence: identity.sequence, pluginVersion: PLUGIN_VERSION }
   }
 
   const request = async (target, method, body, timeoutMs) => {
@@ -169,6 +185,10 @@ async function setup(api) {
           relayToken = nextToken
         }
         token = nextToken
+        if (serverUrl && process.env.HC_TERMINAL_ID && Date.now() >= labelRefreshAt) {
+          labelRefreshAt = Date.now() + 60_000
+          terminalLabel = await herdrLabel(process.env.HC_TERMINAL_ID)
+        }
       } catch {
         serverUrl = undefined
       }

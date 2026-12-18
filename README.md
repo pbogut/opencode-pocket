@@ -145,13 +145,15 @@ Quit and restart OpenCode after installing the plugin. OpenCode 2.0 can hot-relo
 
 The plugin starts a token-authenticated loopback relay through its connected OpenCode client. This lets Pocket use a standalone server without copying its generated password. Only local HTTP OpenCode servers are registered. Browser snapshots never contain relay addresses or credentials.
 
+In Herdr, the plugin uses `HC_TERMINAL_ID` to look up the terminal's space and tab in `hc ls --json`. It sends Pocket only the matching display label and checks for renames once a minute. If the label is unavailable, the card shows a terminal number.
+
 When synchronization is active:
 
 - the TUI-selected session is marked `In TUI`
-- opening a Pocket session selects it in that TUI
-- the session drawer lists the 10 newest root sessions and creates sessions in the current session's directory when that metadata is available, otherwise using `OPENCODE_DIRECTORY` or OpenCode's default
+- opening a terminal card follows its current root session without changing the terminal
+- a terminal on its home screen shows a disabled `Home` card
+- the session drawer lists the 10 newest root sessions in the terminal's directory. Selecting or creating a session there switches that terminal
 - TUI navigation updates Pocket only while Pocket is following that terminal
-- opening a terminal card follows its current session, or selects the server's newest root session when the TUI is home
 - returning a followed TUI to its home screen returns Pocket to the empty conversation landing
 - other terminals update their markers without taking over Pocket navigation
 - closing one terminal leaves other terminals connected; when possible, Pocket switches to another relay or back to the shared daemon's direct connection
@@ -166,7 +168,7 @@ From a conversation:
 - use the drawer refresh button to refresh sessions, statuses, questions, and permissions for known instances
 - read green `idle`, yellow `working` or `retry`, red `blocked`, and gray `offline` status indicators
 - tap the right-aligned `N blocked` button to open the next active session needing an answer; repeated taps cycle through blocked sessions
-- open the session drawer to switch among the 10 newest root sessions or create a session
+- open the session drawer to switch sessions or create one. Without a connected terminal, the drawer lists the server's 10 newest root sessions and creates sessions in the current session's directory when available
 - select an OpenCode mode in the composer; the selection is used for subsequent prompts
 - open the model picker to search connected providers and select a model for the current session and mode
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
@@ -270,7 +272,7 @@ The TUI plugin accepts `OPENCODE_POCKET_URL`, which defaults to `http://127.0.0.
 
 Discovered shared servers use credentials from their private registration file. CLI relays use Pocket's shared plugin token. `OPENCODE_USERNAME` and `OPENCODE_PASSWORD` configure the fixed-server fallback. Session metadata takes precedence over `OPENCODE_DIRECTORY` for location-scoped catalogs and new sessions.
 
-Herdr is not required. It can be added later as an optional source of process metadata without replacing direct OpenCode discovery or control.
+Herdr is optional. Pocket uses its labels for display and the OpenCode plugin for terminal discovery and control.
 
 ## Pocket API
 
@@ -307,13 +309,13 @@ DELETE /api/plugin/tui-state
 Important request and response details:
 
 - `POST /api/refresh` refreshes known servers; service discovery polls independently
-- `POST .../sessions` accepts optional `{ "directory": "...", "terminalId": "..." }`, selects the created session in the specified terminal, and returns `201`
+- `POST .../sessions` accepts optional `{ "directory": "...", "terminalId": "..." }` and returns `201`. With a terminal ID, it creates and selects the session in that terminal's directory. Without a terminal ID, it leaves terminals alone
 - `GET .../messages?limit=N` defaults to 100 messages and caps the limit at 300
 - `POST .../messages` accepts optional text and images as `{ "text": "...", "agent": "optional-mode", "model": { "providerID": "openai", "modelID": "gpt-5.6-sol", "variant": "optional" }, "images": [{ "mime": "image/png", "filename": "screen.png", "url": "data:image/png;base64,..." }] }` and returns `202`; at least text or one image is required
 - `GET .../models` returns sanitized metadata, including context limits, for connected, non-deprecated models; provider credentials, pricing, and model options are never exposed
 - `GET .../diff` requires the `messageId` query parameter
 - `POST .../agent` requires `{ "agent": "mode-name" }`
-- `POST .../select` accepts `{ "terminalId": "..." }`; omitting it selects a terminal only when exactly one is connected
+- `POST .../select` requires `{ "terminalId": "..." }` and returns `400` if omitted. Both switching and creating with a terminal ID return `409` if the terminal is disconnected, has no selected session, or the requested directory differs from the terminal's
 - form replies use the question endpoint with `{ "answer": { "field-key": "value" } }`; values may be strings, numbers, booleans, or string arrays
 - permission replies require `{ "response": "once" }`, `"always"`, or `"reject"`
 - `/api/events` emits state snapshots and normalized OpenCode agent and TUI events over SSE
@@ -330,7 +332,6 @@ Catalog reads use the session's location. Session actions use session-scoped end
 
 ## Deliberately not in v0.1
 
-- Herdr metadata enrichment
 - authentication on Pocket's browser-facing UI
 - terminal fallback
 - todos

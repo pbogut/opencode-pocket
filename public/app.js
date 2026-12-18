@@ -5,7 +5,7 @@ import { composerModel, conversationUsage, isStaleObservation, latestModels, rec
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
-import { connectedTerminal, terminalCards } from "./terminal-state.js"
+import { connectedTerminal, recentRootSessions, terminalCards, terminalRootId } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
 
@@ -27,6 +27,7 @@ const savedQuickMessages = loadQuickMessages()
 const initialRoute = routeFromHash()
 const notificationRoute = new URLSearchParams(location.search).get("notification") === "1"
 if (notificationRoute) history.replaceState(null, "", `${location.pathname}${location.hash}`)
+const initialFollow = savedFollow(initialRoute)
 
 const state = {
   snapshot: { instances: [], sessions: [], questions: [], permissions: [] },
@@ -84,9 +85,8 @@ const state = {
   followMessages: true,
   scrollingToLatest: false,
   scrollToLatestTimer: null,
-  followInstanceId: "",
-  selectedTerminals: new Map(),
-  directFollowInstanceId: initialRoute.sessionId && !notificationRoute ? initialRoute.instanceId : "",
+  follow: initialFollow,
+  directFollowInstanceId: initialRoute.sessionId && !notificationRoute && !initialFollow ? initialRoute.instanceId : "",
   pendingTuiSelection: null,
   expandedParts: new Set(),
   notificationsOpen: false,
@@ -202,11 +202,30 @@ function routeHash(instanceId = "", sessionId = "") {
   return sessionId ? `${instance}/session/${encodeURIComponent(sessionId)}` : instance
 }
 
+function savedFollow(route) {
+  return history.state?.instanceId === route.instanceId && history.state.terminalId ? history.state : null
+}
+
+function followTerminal(instanceId, terminalId, pending = null) {
+  state.follow = terminalId ? { instanceId, terminalId } : null
+  state.directFollowInstanceId = ""
+  state.pendingTuiSelection = pending
+}
+
+function navigationGuard() {
+  const hash = location.hash
+  const follow = state.follow
+  return () => location.hash === hash && state.follow === follow
+}
+
 function navigateTo(instanceId = "", sessionId = "") {
   const route = routeFromHash()
-  if (route.instanceId === instanceId && route.sessionId === sessionId) return false
-  location.hash = routeHash(instanceId, sessionId)
-  return true
+  const changed = route.instanceId !== instanceId || route.sessionId !== sessionId
+  if (changed) location.hash = routeHash(instanceId, sessionId)
+  // Two terminals can have the same conversation URL, even when one is in a child.
+  const follow = state.follow?.instanceId === instanceId ? state.follow : null
+  if (history.state?.terminalId !== follow?.terminalId) history.replaceState(follow, "")
+  return changed
 }
 
 function esc(value = "") {
@@ -266,17 +285,10 @@ function sessionContains(instanceId, ancestorId, sessionId) {
   return false
 }
 
-function rootSessionsFor(instanceId) {
-  return state.snapshot.sessions
-    .filter((session) => session.instanceId === instanceId && !session.parentID && !session.parentId)
-    .sort((a, b) => (b?.time?.updated || b?.time?.created || 0) - (a?.time?.updated || a?.time?.created || 0))
-    .slice(0, 10)
-}
-
 function connectedTui(instance) {
-  const terminal = connectedTerminal(instance, instance?.terminalId || state.selectedTerminals.get(instance?.id), state.routeInstanceId === instance?.id ? state.routeSessionId : "")
-  if (terminal) state.selectedTerminals.set(instance.id, terminal.instanceNonce)
-  return terminal
+  if (!instance || state.routeInstanceId !== instance.id) return null
+  const selected = state.follow?.instanceId === instance.id ? state.follow.terminalId : ""
+  return connectedTerminal(instance, selected, state.routeSessionId, state.snapshot.sessions)
 }
 
 function isSessionInTui(instance, sessionId) {
@@ -286,13 +298,11 @@ function isSessionInTui(instance, sessionId) {
 
 function reconcileTuiRoute() {
   if (state.directFollowInstanceId && state.routeInstanceId === state.directFollowInstanceId && state.routeSessionId) {
-    if (connectedTui(instanceFor(state.directFollowInstanceId))) {
-      state.followInstanceId = state.directFollowInstanceId
-      state.directFollowInstanceId = ""
-    }
+    const terminal = connectedTui(instanceFor(state.directFollowInstanceId))
+    if (terminal) followTerminal(state.directFollowInstanceId, terminal.instanceNonce)
   }
 
-  const instanceId = state.followInstanceId
+  const instanceId = state.follow?.instanceId
   const instance = instanceFor(instanceId)
   const tui = connectedTui(instance)
   const pending = state.pendingTuiSelection
@@ -307,8 +317,8 @@ function reconcileTuiRoute() {
   }
 
   if (tui.route !== "session") return navigateTo()
-  if (!sessionFor(instanceId, tui.sessionId)) return false
-  return navigateTo(instanceId, tui.sessionId)
+  const rootId = terminalRootId(tui, state.snapshot.sessions, instanceId)
+  return rootId ? navigateTo(instanceId, rootId) : false
 }
 
 function applySnapshot(snapshot) {
@@ -1002,11 +1012,12 @@ function renderAgentList(instances) {
   if (!instances.length) return `<div class="empty">No OpenCode instances found.</div>`
   return `${renderAgentSort()}<div class="agent-list">${sortedAgentItems(instances).map((item) => {
     const { instance, session, statusDetails: status } = item
-    const details = [projectLabel(instance) || instance.serviceName || instanceTitle(instance), instance.terminalLabel].filter(Boolean).join(" · ")
+    const details = [instance.terminalLabel, instance.path?.directory || instanceTitle(instance)].filter(Boolean).join(" · ")
     const openable = session && instance.connected
+    const title = session ? titleFor(session) : instance.tui?.connected && instance.tui.route === "home" ? "Home" : "No active session"
     return `<button class="agent-card" ${openable ? `data-open-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}" data-terminal-id="${esc(instance.terminalId || "")}"` : "disabled"}>
       <span class="agent-main">
-        <span class="agent-title">${esc(session ? titleFor(session) : "No active session")}</span>
+        <span class="agent-title">${esc(title)}</span>
         <span class="agent-subtitle">${esc(details)}</span>
       </span>
       <span class="badge ${status.className}">${esc(status.label)}</span>
@@ -1688,8 +1699,13 @@ function updateAgentNavigation() {
   }
 }
 
-function renderSessionDrawer() {
-  const sessions = rootSessionsFor(state.routeInstanceId)
+function sessionDirectory(instance, tui) {
+  if (!instance?.terminals?.some((terminal) => terminal.connected)) return undefined
+  return tui?.directory || sessionFor(instance.id, state.routeSessionId)?.directory || ""
+}
+
+function renderSessionDrawer(directory) {
+  const sessions = recentRootSessions(state.snapshot.sessions, state.routeInstanceId, directory)
   const newLabel = state.creatingSession ? "Creating session…" : "New session"
   const choices = sessions.length
     ? `<div class="session-choices">${sessions.map((session) => {
@@ -1740,8 +1756,10 @@ function updateSessionsView() {
   const content = app.querySelector("[data-sessions-content]")
   if (!overlay || !content) return
   overlay.hidden = !state.sessionsOpen
-  overlay.querySelector("[data-sessions-summary]").textContent = instanceTitle(instanceFor(state.routeInstanceId))
-  const html = renderSessionDrawer()
+  const instance = instanceFor(state.routeInstanceId)
+  const directory = sessionDirectory(instance, connectedTui(instance))
+  overlay.querySelector("[data-sessions-summary]").textContent = directory || instanceTitle(instance)
+  const html = renderSessionDrawer(directory)
   if (state.renderedSessions !== html) {
     content.innerHTML = html
     state.renderedSessions = html
@@ -2337,25 +2355,34 @@ app.addEventListener("pointercancel", (event) => {
   if (agentSwipe?.pointerId === event.pointerId) finishAgentSwipe(agentSwipe.mode === "close")
 })
 
-async function selectAndNavigate(instanceId, sessionId, terminalId = "") {
+function openSessionCard(instanceId, sessionId, terminalId) {
+  if (state.switchingSessionId || state.creatingSession) return
+  if (terminalId) {
+    const tui = connectedTerminal(instanceFor(instanceId), terminalId)
+    if (!tui || terminalRootId(tui, state.snapshot.sessions, instanceId) !== sessionId) return
+  }
+  followTerminal(instanceId, terminalId)
+  if (!navigateTo(instanceId, sessionId)) render()
+}
+
+async function switchSession(sessionId) {
+  const instanceId = state.routeInstanceId
   if (!instanceId || !sessionId || state.switchingSessionId || state.creatingSession) return
-  if (terminalId) state.selectedTerminals.set(instanceId, terminalId)
   const instance = instanceFor(instanceId)
   const tui = connectedTui(instance)
   const selection = tui && !isSessionInTui(instance, sessionId) ? { instanceId, sessionId } : null
-  state.directFollowInstanceId = ""
-  state.followInstanceId = tui ? instanceId : ""
-  state.pendingTuiSelection = selection
+  followTerminal(instanceId, tui?.instanceNonce, selection)
+  const stillHere = navigationGuard()
   state.switchingSessionId = sessionId
   updateSessionsView()
   try {
     if (selection) await api(sessionApiPath(instanceId, sessionId, "select"), { method: "POST", body: JSON.stringify({ terminalId: tui.instanceNonce }) })
+    if (!stillHere()) return
     setSessionsOpen(false)
     if (!navigateTo(instanceId, sessionId)) render()
   } catch (error) {
     if (state.pendingTuiSelection === selection) state.pendingTuiSelection = null
-    state.followInstanceId = ""
-    showToast(error.message)
+    if (stillHere()) showToast(error.message)
   } finally {
     if (state.switchingSessionId === sessionId) state.switchingSessionId = ""
     updateSessionsView()
@@ -2367,26 +2394,28 @@ async function createAndOpenSession() {
   const instanceId = state.routeInstanceId
   const current = sessionFor(instanceId, state.routeSessionId)
   if (!instanceId || !current) return
+  const instance = instanceFor(instanceId)
+  const tui = connectedTui(instance)
+  const directory = sessionDirectory(instance, tui) ?? current.directory ?? ""
+  const stillHere = navigationGuard()
   state.creatingSession = true
   updateSessionsView()
   try {
     const session = await api(`/api/instances/${encodeURIComponent(instanceId)}/sessions`, {
       method: "POST",
-      body: JSON.stringify({ directory: current.directory || "", terminalId: connectedTui(instanceFor(instanceId))?.instanceNonce || "" }),
+      body: JSON.stringify({ directory, terminalId: tui?.instanceNonce || "" }),
     })
+    if (!stillHere()) return
     state.snapshot.sessions = [
       { ...session, instanceId },
       ...state.snapshot.sessions.filter((item) => item.instanceId !== instanceId || item.id !== session.id),
     ]
-    const instance = instanceFor(instanceId)
-    const tui = connectedTui(instance)
-    state.directFollowInstanceId = ""
-    state.followInstanceId = tui ? instanceId : ""
-    state.pendingTuiSelection = tui && !isSessionInTui(instance, session.id) ? { instanceId, sessionId: session.id } : null
+    const selection = tui && !isSessionInTui(instanceFor(instanceId), session.id) ? { instanceId, sessionId: session.id } : null
+    followTerminal(instanceId, tui?.instanceNonce, selection)
     setSessionsOpen(false)
     navigateTo(instanceId, session.id)
   } catch (error) {
-    showToast(error.message)
+    if (stillHere()) showToast(error.message)
   } finally {
     state.creatingSession = false
     updateSessionsView()
@@ -2654,7 +2683,7 @@ app.addEventListener("click", async (event) => {
     const instanceId = target.dataset.instanceId
     const sessionId = target.dataset.openSession
     setAgentDrawerOpen(false)
-    await selectAndNavigate(instanceId, sessionId, target.dataset.terminalId || "")
+    openSessionCard(instanceId, sessionId, target.dataset.terminalId)
     return
   }
   if (target.hasAttribute("data-scroll-latest")) {
@@ -2746,9 +2775,7 @@ app.addEventListener("click", async (event) => {
     return
   }
   if (target.hasAttribute("data-back")) {
-    state.followInstanceId = ""
-    state.directFollowInstanceId = ""
-    state.pendingTuiSelection = null
+    followTerminal()
     navigateTo()
     return
   }
@@ -2873,7 +2900,7 @@ app.addEventListener("click", async (event) => {
     return
   }
   if (target.dataset.switchSession) {
-    await selectAndNavigate(state.routeInstanceId, target.dataset.switchSession)
+    await switchSession(target.dataset.switchSession)
     return
   }
   if (target.hasAttribute("data-open-changes")) {
@@ -3038,11 +3065,12 @@ window.addEventListener("hashchange", () => {
   const route = routeFromHash()
   state.routeInstanceId = route.instanceId
   state.routeSessionId = route.sessionId
-  if (!route.instanceId) {
-    state.followInstanceId = ""
-    state.directFollowInstanceId = ""
-    state.pendingTuiSelection = null
+  const follow = savedFollow(route)
+  if (state.follow?.terminalId !== follow?.terminalId || state.follow?.instanceId !== follow?.instanceId
+    || state.pendingTuiSelection?.sessionId !== route.sessionId) {
+    followTerminal(route.instanceId, follow?.terminalId)
   }
+  state.directFollowInstanceId = ""
   state.messages = []
   state.agents = []
   state.agentSessionId = ""

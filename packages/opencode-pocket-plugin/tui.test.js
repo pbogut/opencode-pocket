@@ -3,7 +3,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "bun:test"
-import plugin, { healthOrigin, resolveOptions, routeState } from "./tui.js"
+import plugin, { healthOrigin, herdrLabel, resolveOptions, routeState } from "./tui.js"
 
 async function waitFor(predicate, timeout = 1500) {
   const started = Date.now()
@@ -43,6 +43,18 @@ test("reads the 2.0 router and server info", () => {
   assert.deepEqual(routeState({ type: "home" }), { route: "home" })
   assert.equal(healthOrigin({ urls: ["http://remote:4000", "http://127.0.0.1:4321"] }), "http://127.0.0.1:4321")
   assert.equal(healthOrigin({ urls: ["http://remote:4000"] }), undefined)
+})
+
+test("only the current Herdr terminal's space and tab label are reported", async () => {
+  const list = async () => ({ stdout: JSON.stringify({ terminals: [
+    { address: "t1", where: "Other / oc-2" },
+    { address: "t2", where: " Project / oc-1 ", cwd: "/private" },
+  ] }) })
+  assert.equal(await herdrLabel("t2", list), "Project / oc-1")
+  assert.equal(await herdrLabel("t3", list), "")
+  assert.equal(await herdrLabel("t2", async () => { throw new Error("hc unavailable") }), "")
+  assert.equal(await herdrLabel("t2", async () => ({ stdout: "invalid" })), "")
+  assert.equal(await herdrLabel(undefined, list), "")
 })
 
 test("reports independent terminals on one server, preserves identity on reload, and closes relays", async () => {

@@ -1,6 +1,6 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { connectedTerminal, terminalCards } from "../public/terminal-state.js"
+import { connectedTerminal, recentRootSessions, terminalCards } from "../public/terminal-state.js"
 
 test("following a terminal never falls through to a different terminal after disconnect", () => {
   const instance = { terminals: [
@@ -9,6 +9,7 @@ test("following a terminal never falls through to a different terminal after dis
   ] }
   assert.equal(connectedTerminal(instance, "a"), null)
   assert.equal(connectedTerminal(instance).instanceNonce, "b")
+  assert.equal(connectedTerminal(instance, "", "ses_a"), null)
   instance.terminals[0].connected = true
   assert.equal(connectedTerminal(instance), null)
   assert.equal(connectedTerminal(instance, "", "ses_a").instanceNonce, "a")
@@ -16,22 +17,53 @@ test("following a terminal never falls through to a different terminal after dis
 
 test("shared-server cards represent each terminal without duplicating session identity", () => {
   const instances = [{ id: "shared", terminals: [
-    { instanceNonce: "a", connected: true, sessionId: "child", directory: "/a" },
-    { instanceNonce: "b", connected: true, sessionId: "root", directory: "/b" },
+    { instanceNonce: "a", connected: true, route: "session", sessionId: "child", directory: "/a", terminalLabel: "Project / oc-1" },
+    { instanceNonce: "b", connected: true, route: "session", sessionId: "root", directory: "/b" },
   ] }, { id: "standalone", terminals: [] }]
   const cards = terminalCards(instances, [{ instanceId: "shared", id: "child", parentID: "root" }, { instanceId: "shared", id: "root" }])
   assert.deepEqual(cards.map((card) => [card.id, card.activeSessionId]), [["shared", "root"], ["shared", "root"], ["standalone", undefined]])
   assert.notEqual(cards[0].terminalId, cards[1].terminalId)
+  assert.deepEqual(cards.slice(0, 2).map((card) => card.terminalLabel), ["Project / oc-1", "Terminal 2"])
 })
 
-test("a terminal on its home screen offers the newest session instead of a sibling's selection", () => {
+test("a root URL can only infer a terminal when its entire session family matches one terminal", () => {
+  const child = { connected: true, instanceNonce: "a", route: "session", sessionId: "child" }
+  const root = { connected: true, instanceNonce: "b", route: "session", sessionId: "root" }
+  const instance = { id: "shared", terminals: [child] }
+  const sessions = [{ instanceId: "shared", id: "child", parentID: "root" }, { instanceId: "shared", id: "root" }]
+  assert.equal(connectedTerminal(instance, "", "root", sessions), child)
+  instance.terminals.push(root)
+  assert.equal(connectedTerminal(instance, "", "root", sessions), null)
+  assert.equal(connectedTerminal(instance, "a", "root", sessions), child)
+  child.connected = false
+  assert.equal(connectedTerminal(instance, "a", "root", sessions), null)
+})
+
+test("home and unresolved routes never borrow another session on the server", () => {
   const instance = { id: "shared", activeSessionId: "old", terminals: [
     { instanceNonce: "a", connected: true, route: "session", sessionId: "old" },
-    { instanceNonce: "b", connected: true, route: "home" },
+    { instanceNonce: "b", connected: true, route: "home", directory: "/other" },
+    { instanceNonce: "c", connected: true, route: "session", sessionId: "orphan" },
+    { instanceNonce: "d", connected: true, route: "session", sessionId: "cycle" },
   ] }
   const cards = terminalCards([instance], [
     { instanceId: "shared", id: "old", time: { updated: 1 } },
-    { instanceId: "shared", id: "new", time: { updated: 2 } },
+    { instanceId: "shared", id: "new", directory: "/new", time: { updated: 2 } },
+    { instanceId: "shared", id: "orphan", parentId: "missing" },
+    { instanceId: "other", id: "missing" },
+    { instanceId: "shared", id: "cycle", parentID: "cycle" },
   ])
-  assert.deepEqual(cards.map((card) => card.activeSessionId), ["old", "new"])
+  assert.deepEqual(cards.map((card) => card.activeSessionId), ["old", "", "", ""])
+})
+
+test("the session drawer filters by instance and exact terminal directory before taking ten roots", () => {
+  const root = { instanceId: "shared", directory: "/work", id: "root", time: { updated: 1 } }
+  const sessions = [
+    ...Array.from({ length: 11 }, (_, i) => ({ ...root, id: `other-${i}`, directory: "/work/sub", time: { updated: i + 3 } })),
+    { ...root, instanceId: "other" }, { ...root, id: "child", parentId: "root" },
+    root, { ...root, id: "new", time: { created: 2 } },
+  ]
+  assert.deepEqual(recentRootSessions(sessions, "shared", "/work").map((s) => s.id), ["new", "root"])
+  assert.deepEqual(recentRootSessions(sessions, "shared", ""), [])
+  assert.equal(recentRootSessions(sessions, "shared").length, 10)
 })
