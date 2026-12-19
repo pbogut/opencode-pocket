@@ -1,6 +1,6 @@
 import { completionId, completionTag, isVisibleSession } from "./notification-state.js"
 import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
-import { applyStatePatch, createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
+import { applyMessagePatch, applyStatePatch, createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
 import { composerModel, conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "./model-state.js"
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
@@ -19,7 +19,6 @@ const IMAGE_MIME_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image
 const MAX_IMAGE_COUNT = 4
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_IMAGE_TOTAL_BYTES = 10 * 1024 * 1024
-const MESSAGE_REFRESH_INTERVAL = 250
 const USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
 const savedDrafts = loadDrafts()
 const savedModelSelections = loadModelSelections()
@@ -36,7 +35,6 @@ const state = {
   routeSessionId: initialRoute.sessionId,
   messages: [],
   loadingMessages: false,
-  loadingConversations: new Map(),
   agents: [],
   agentSessionId: "",
   switchingAgentSession: "",
@@ -69,8 +67,6 @@ const state = {
   sendingMessages: new Set(),
   questionAnswers: new Map(draftEntries(savedDrafts.questions).filter(([, value]) => value && typeof value === "object" && !Array.isArray(value))),
   toast: "",
-  refreshTimer: null,
-  messagesRefreshPending: false,
   viewKey: "",
   renderedMessages: "",
   renderedAttention: "",
@@ -334,7 +330,10 @@ function applySnapshot(snapshot, incremental = false) {
     state.snapshot = snapshot
   }
   const navigated = reconcileTuiRoute()
-  if (!navigated) render()
+  if (!navigated) {
+    syncConversation()
+    render()
+  }
   return navigated
 }
 
@@ -434,6 +433,10 @@ async function loadState() {
 
 let conversationRequestGeneration = 0
 let conversationRequestController = new AbortController()
+let changeRequestController = new AbortController()
+let streamId = ""
+let watchedConversation = ""
+let subscriptionRetry
 
 function conversationRequest() {
   return { generation: conversationRequestGeneration, signal: conversationRequestController.signal }
@@ -447,41 +450,69 @@ function resetConversationRequests() {
   conversationRequestGeneration += 1
   conversationRequestController.abort()
   conversationRequestController = new AbortController()
-  state.loadingConversations.clear()
+  clearTimeout(subscriptionRetry)
   state.loadingMessages = false
   state.loadingModelsSession = ""
+  resetChangeRequests()
+}
+
+function resetChangeRequests() {
+  changeRequestController.abort()
+  changeRequestController = new AbortController()
   state.loadingChangesSession = ""
   state.diffs.clear()
   state.diffErrors.clear()
   state.loadingDiffs.clear()
-  state.messagesRefreshPending = false
-  clearTimeout(state.refreshTimer)
   clearTimeout(state.changesTimer)
-  state.refreshTimer = null
   state.changesTimer = null
 }
 
-async function loadMessages({ quiet = false } = {}) {
-  const iid = state.routeInstanceId
-  const sid = state.routeSessionId
-  const request = conversationRequest()
-  if (!iid || !sid || state.loadingMessages) return
-  state.loadingMessages = true
-  if (!quiet) render()
-  try {
-    const messages = await api(`${sessionApiPath(iid, sid, "messages")}?limit=120`, { signal: request.signal })
-    if (currentConversationRequest(request.generation) && routeMatches(iid, sid)) {
-      state.messages = messages
-      reconcileMessageModels(iid, sid, messages)
-    }
-  } catch (error) {
-    if (error?.name !== "AbortError" && currentConversationRequest(request.generation) && routeMatches(iid, sid)) showToast(error.message)
-  } finally {
-    if (currentConversationRequest(request.generation) && routeMatches(iid, sid)) {
-      state.loadingMessages = false
-      render()
+function syncConversation() {
+  const instanceId = state.routeInstanceId
+  const sessionId = state.routeSessionId
+  const key = sessionFor(instanceId, sessionId) ? conversationKey() : ""
+  if (!streamId || watchedConversation === key || document.visibilityState !== "visible") return
+  resetConversationRequests()
+  watchedConversation = key
+  const { generation, signal } = conversationRequest()
+  const path = `/api/events/${encodeURIComponent(streamId)}/conversation`
+  const body = JSON.stringify({ generation, instanceId: key ? instanceId : "", sessionId: key ? sessionId : "" })
+  async function subscribe() {
+    try {
+      const response = await fetch(path, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body,
+        signal: AbortSignal.any?.([signal, AbortSignal.timeout(10000)]) ?? signal,
+      })
+      if (!response.ok) throw new Error("Subscription failed")
+    } catch {
+      if (!signal.aborted) subscriptionRetry = setTimeout(subscribe, 2000)
     }
   }
+  void subscribe()
+  if (!key) return
+  state.loadingMessages = true
+  void loadModels()
+  void loadChanges()
+}
+
+function receiveMessages(event) {
+  const data = JSON.parse(event.data)
+  if (!watchedConversation || !currentConversationRequest(data.generation)) return
+  if (event.type === "message-error") return showToast("Could not load messages. Retrying…")
+  if (event.type === "changes-invalidated") return scheduleChangesRefresh()
+  if (event.type === "messages") {
+    state.messages = data.messages
+    state.loadingMessages = false
+    void loadAgents()
+  } else {
+    state.messages = applyMessagePatch(state.messages, data)
+    if (appendMessageText(data)) return
+  }
+  if (data.messages || data.changes?.some((change) => change.info)) {
+    reconcileMessageModels(state.routeInstanceId, state.routeSessionId, state.messages)
+  }
+  render()
+  if (data.messages) loadExpandedDiffs()
 }
 
 function modelSelectionKey(instanceId, sessionId, agent) {
@@ -562,21 +593,24 @@ async function loadChanges({ quiet = false } = {}) {
   const iid = state.routeInstanceId
   const sid = state.routeSessionId
   const key = conversationKey(iid, sid)
-  const request = conversationRequest()
+  const { signal } = changeRequestController
   if (!key || state.loadingChangesSession === key) return
   state.loadingChangesSession = key
   if (!quiet) render()
   try {
-    const changes = await api(sessionApiPath(iid, sid, "changes"), { signal: request.signal })
-    if (!currentConversationRequest(request.generation) || !routeMatches(iid, sid)) return
+    const changes = await api(sessionApiPath(iid, sid, "changes"), { signal })
+    if (signal.aborted) return
     state.changes = Array.isArray(changes) ? changes : []
     state.changesSessionId = key
     state.renderedChanges = ""
   } catch (error) {
-    if (error?.name !== "AbortError" && currentConversationRequest(request.generation) && routeMatches(iid, sid)) showToast(error.message)
+    if (!signal.aborted) showToast(error.message)
   } finally {
-    if (currentConversationRequest(request.generation) && state.loadingChangesSession === key) state.loadingChangesSession = ""
-    if (currentConversationRequest(request.generation) && routeMatches(iid, sid)) render()
+    if (!signal.aborted) {
+      state.loadingChangesSession = ""
+      render()
+      loadExpandedDiffs()
+    }
   }
 }
 
@@ -584,19 +618,21 @@ async function loadDiff(messageId) {
   const iid = state.routeInstanceId
   const sid = state.routeSessionId
   const key = scopedKey(iid, sid, messageId)
-  const request = conversationRequest()
+  const { signal } = changeRequestController
   if (!iid || !sid || !messageId || state.diffs.has(key) || state.loadingDiffs.has(key)) return
   state.loadingDiffs.add(key)
   state.diffErrors.delete(key)
   render()
   try {
-    const diff = await api(`${sessionApiPath(iid, sid, "diff")}?messageId=${encodeURIComponent(messageId)}`, { signal: request.signal })
-    if (currentConversationRequest(request.generation) && routeMatches(iid, sid)) state.diffs.set(key, Array.isArray(diff) ? diff : [])
+    const diff = await api(`${sessionApiPath(iid, sid, "diff")}?messageId=${encodeURIComponent(messageId)}`, { signal })
+    if (!signal.aborted) state.diffs.set(key, Array.isArray(diff) ? diff : [])
   } catch (error) {
-    if (error?.name !== "AbortError" && currentConversationRequest(request.generation) && routeMatches(iid, sid)) state.diffErrors.set(key, error.message)
+    if (!signal.aborted) state.diffErrors.set(key, error.message)
   } finally {
-    if (currentConversationRequest(request.generation)) state.loadingDiffs.delete(key)
-    if (currentConversationRequest(request.generation) && routeMatches(iid, sid)) render()
+    if (!signal.aborted) {
+      state.loadingDiffs.delete(key)
+      render()
+    }
   }
 }
 
@@ -604,47 +640,8 @@ function loadExpandedDiffs() {
   for (const details of app.querySelectorAll("details[open][data-diff-message]")) loadDiff(details.dataset.diffMessage)
 }
 
-function loadConversation() {
-  const key = conversationKey()
-  const request = conversationRequest()
-  if (!key) return Promise.resolve()
-  const existing = state.loadingConversations.get(key)
-  if (existing) return existing
-  const loading = (async () => {
-    try {
-      await loadMessages()
-      if (!currentConversationRequest(request.generation) || conversationKey() !== key) return
-      await Promise.all([loadAgents(), loadModels(), loadChanges()])
-      if (currentConversationRequest(request.generation) && conversationKey() === key) loadExpandedDiffs()
-    } finally {
-      if (state.loadingConversations.get(key) === loading) state.loadingConversations.delete(key)
-    }
-  })()
-  state.loadingConversations.set(key, loading)
-  return loading
-}
-
-async function flushMessagesRefresh() {
-  state.refreshTimer = null
-  if (!state.messagesRefreshPending) return
-  if (state.loadingMessages) {
-    state.refreshTimer = setTimeout(flushMessagesRefresh, MESSAGE_REFRESH_INTERVAL)
-    return
-  }
-  state.messagesRefreshPending = false
-  await loadMessages({ quiet: true })
-  if (state.messagesRefreshPending && !state.refreshTimer) {
-    state.refreshTimer = setTimeout(flushMessagesRefresh, MESSAGE_REFRESH_INTERVAL)
-  }
-}
-
-function scheduleMessagesRefresh() {
-  state.messagesRefreshPending = true
-  if (!state.refreshTimer) state.refreshTimer = setTimeout(flushMessagesRefresh, MESSAGE_REFRESH_INTERVAL)
-}
-
 function scheduleChangesRefresh() {
-  clearTimeout(state.changesTimer)
+  resetChangeRequests()
   state.changesTimer = setTimeout(() => loadChanges({ quiet: true }), 220)
 }
 
@@ -793,10 +790,29 @@ function renderChangesDrawer() {
   return `<div class="change-turns">${[...state.changes].reverse().map(renderChangeTurn).join("")}</div>`
 }
 
+// A token burst shouldn't rebuild earlier messages, images and expanded tools.
+function appendMessageText(patch) {
+  if (patch.order || !patch.changes?.every((row) => row.append && !row.info && !row.parts && row.length === undefined)) return false
+  for (const change of patch.changes) {
+    const message = state.messages.find((item) => item.info.id === change.id)
+    for (const [index, text] of change.append) {
+      const part = message.parts[index]
+      if (part.type === "reasoning" && !Number.isFinite(part.time?.end)) continue
+      if (!part.id) return false
+      const node = app.querySelector(`[data-text-part="${CSS.escape(part.id)}"]`)
+      if (!node) return false
+      node.append(text)
+      state.renderedMessages = ""
+    }
+  }
+  if (state.followMessages) scrollToLatest()
+  return true
+}
+
 function renderMessageParts(message) {
   const parts = visibleMessageParts(message)
   return parts.map((part, index) => {
-    if (part?.type === "text" && typeof part.text === "string") return `<div class="message-text">${esc(part.text)}</div>`
+    if (part?.type === "text" && typeof part.text === "string") return `<div class="message-text" data-text-part="${esc(part.id)}">${esc(part.text)}</div>`
     if (part?.type === "reasoning") return renderReasoning(message, part, index)
     if (part?.type === "tool") return renderTool(message, part, index)
     if (part?.type === "patch") return renderPatchPart(message, part, index)
@@ -1487,7 +1503,7 @@ function updateModelControl() {
   const model = catalogModel(ref)
   button.textContent = model?.name || ref?.modelID || "Model"
   button.title = ref ? `${model?.name || ref.modelID} · ${model?.providerName || ref.providerID}${ref.variant ? ` · ${ref.variant}` : ""}` : "Select model"
-  button.disabled = !selectedAgent() || state.modelSessionId !== conversationKey() || state.models.length === 0
+  button.disabled = state.loadingMessages || !selectedAgent() || state.modelSessionId !== conversationKey() || state.models.length === 0
   button.classList.toggle("incompatible", model?.supportsImages === false)
 }
 
@@ -1551,6 +1567,7 @@ function updateQuickMessagesSheet() {
 }
 
 function selectModel(providerID, modelID) {
+  if (state.loadingMessages) return
   const agent = selectedAgent()
   const model = state.models.find((item) => item.providerID === providerID && item.modelID === modelID)
   if (!agent || !model) return
@@ -1600,6 +1617,7 @@ async function switchAgent(agent) {
 }
 
 async function sendQuickMessage(index) {
+  if (state.loadingMessages) return showToast("Wait for the conversation to load.")
   const item = state.quickMessages[index]
   const key = conversationKey()
   const form = app.querySelector("[data-composer]")
@@ -3020,6 +3038,7 @@ app.addEventListener("submit", async (event) => {
   const form = event.target.closest("[data-composer]")
   if (!form) return
   event.preventDefault()
+  if (state.loadingMessages) return showToast("Wait for the conversation to load.")
   stopDictation(true)
   const textarea = form.elements.message
   const text = textarea.value.trim()
@@ -3052,10 +3071,7 @@ app.addEventListener("submit", async (event) => {
     persistDrafts()
     textarea.value = ""
     resizeComposerTextarea(textarea)
-    if (routeMatches(iid, sid)) {
-      updateAttachmentView()
-      scheduleMessagesRefresh()
-    }
+    if (routeMatches(iid, sid)) updateAttachmentView()
   } catch (error) {
     showToast(error.message)
   } finally {
@@ -3070,7 +3086,6 @@ window.addEventListener("hashchange", () => {
   document.body.classList.remove("changes-open", "sessions-open", "agent-drawer-open", "model-open", "quick-messages-open")
   state.modelPickerOpen = false
   state.quickMessagesOpen = false
-  resetConversationRequests()
   clearTimeout(state.scrollToLatestTimer)
   state.scrollingToLatest = false
   const wasConversation = Boolean(state.routeSessionId)
@@ -3097,12 +3112,11 @@ window.addEventListener("hashchange", () => {
   state.diffs.clear()
   state.diffErrors.clear()
   state.loadingDiffs.clear()
+  watchedConversation = null
+  syncConversation()
   render()
   if (wasConversation && !state.routeSessionId) requestAnimationFrame(() => window.scrollTo(0, 0))
-  if (state.routeSessionId) {
-    loadConversation()
-    acknowledgeVisibleCompletion()
-  }
+  if (state.routeSessionId) acknowledgeVisibleCompletion()
 })
 
 let stateRecoveryTimer = 0
@@ -3154,6 +3168,10 @@ const eventStream = createEventStream(() => new EventSource("/api/events?increme
   "dev-reload": () => location.reload(),
   state: receiveState,
   "state-patch": receiveState,
+  messages: receiveMessages,
+  "message-patch": receiveMessages,
+  "message-error": receiveMessages,
+  "changes-invalidated": receiveMessages,
   "agent-event": (message) => {
     const event = JSON.parse(message.data)
     if ((event.type === "question.replied" || event.type === "question.rejected") && event.requestId) {
@@ -3167,22 +3185,24 @@ const eventStream = createEventStream(() => new EventSource("/api/events?increme
     }
     if (event.type === "session.completed") acknowledgeVisibleCompletion(event.instanceId, event.sessionId, event.completedAt)
     if (event.type === "message.part" && event.part?.type === "patch" && routeMatches(event.instanceId, event.sessionId)) scheduleChangesRefresh()
-    if (state.routeSessionId && routeMatches(event.instanceId, event.sessionId) && ["message.part", "message.updated", "session.status"].includes(event.type)) scheduleMessagesRefresh()
   },
 })
 
 function receiveState(event) {
   snapshotRequests.cancel()
   const snapshot = JSON.parse(event.data)
-  const incremental = event.type === "state-patch"
-  const known = sessionFor(state.routeInstanceId, state.routeSessionId)
-  if (!incremental) resetConversationRequests()
-  const navigated = applySnapshot(snapshot, incremental)
-  if ((!incremental || !known) && !navigated && sessionFor(state.routeInstanceId, state.routeSessionId)) loadConversation()
+  if (event.type === "state") {
+    resetConversationRequests()
+    streamId = snapshot.streamId
+    watchedConversation = ""
+  }
+  applySnapshot(snapshot, event.type === "state-patch")
 }
 
 function suspendEventStream() {
   eventStream.disconnect()
+  streamId = ""
+  watchedConversation = ""
   cancelStateRecovery()
   snapshotRequests.cancel()
   resetConversationRequests()

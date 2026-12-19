@@ -153,7 +153,7 @@ manager.on("event", (event) => {
   } else if (event.raw?.type && event.sessionId) {
     messageStreams.get(JSON.stringify([event.instanceId, event.sessionId]))?.handleEvent(event.raw)
   }
-  broadcast("agent-event", browserAgentEvent(event))
+  broadcast("agent-event", browserAgentEvent(event), event.type === "message.updated")
   const snapshot = event.type === "session.completed" ? manager.snapshot() : undefined
   notifications.handleEvent(event, snapshot).catch((error) => console.error("Notification handling failed", error))
 })
