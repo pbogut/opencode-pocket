@@ -212,7 +212,7 @@ const server = http.createServer(async (req, res) => {
       sseClients.add(client)
       const initialFrames = sseEvent("state", manager.snapshot()) + (devMode ? sseEvent("dev-server", { id: devServerId }) : "")
       if (!client.write(initialFrames)) return
-      timer = setInterval(() => client.write(": heartbeat\n\n"), 15_000)
+      timer = setInterval(() => { if (!client.blocked) client.write(": heartbeat\n\n") }, 15_000)
       return
     }
 

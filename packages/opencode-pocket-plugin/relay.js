@@ -1,5 +1,6 @@
 import http from "node:http"
 import { timingSafeEqual } from "node:crypto"
+import { SSEClient } from "./sse-client.js"
 
 export async function relayRequest(context, method, url, body, signal) {
   const client = context.client
@@ -64,9 +65,10 @@ export async function startRelay(context, token) {
     const url = new URL(req.url, "http://localhost")
     if (req.method === "GET" && url.pathname === "/api/event") {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" })
-      res.write('data: {"type":"server.connected","data":{}}\n\n')
-      streams.add(res)
-      req.on("close", () => streams.delete(res))
+      const stream = new SSEClient(res, () => streams.delete(stream))
+      streams.add(stream)
+      req.on("close", () => stream.detach())
+      stream.write('data: {"type":"server.connected","data":{}}\n\n')
       return
     }
     const controller = new AbortController()
@@ -89,10 +91,10 @@ export async function startRelay(context, token) {
   })
   const stopEvents = context.data.listen(({ details }) => {
     const frame = `data: ${JSON.stringify(details)}\n\n`
-    for (const stream of streams) if (!stream.write(frame)) stream.destroy()
+    for (const stream of streams) stream.write(frame)
   })
   const heartbeat = setInterval(() => {
-    for (const stream of streams) if (!stream.write(": heartbeat\n\n")) stream.destroy()
+    for (const stream of streams) if (!stream.blocked) stream.write(": heartbeat\n\n")
   }, 15_000)
   try {
     await new Promise((resolve, reject) => {

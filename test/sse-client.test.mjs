@@ -43,14 +43,30 @@ test("SSE client flushes one pending frame after backpressure clears", () => {
   assert.equal(response.destroyed, false)
 })
 
-test("SSE client disconnects instead of building a backlog", () => {
+test("SSE client preserves bursts in order and pauses again on a second blocked write", () => {
+  const response = new FakeResponse([false, false, true])
+  const client = new SSEClient(response)
+  client.write("snapshot")
+  client.write("status")
+  client.write("delta")
+  client.write("done")
+  response.emit("drain")
+  assert.deepEqual(response.frames, ["snapshot", "status"])
+  response.emit("drain")
+  assert.deepEqual(response.frames, ["snapshot", "status", "delta", "done"])
+  assert.equal(response.destroyed, false)
+  client.end()
+  assert.equal(response.listenerCount("drain"), 0)
+})
+
+test("SSE client bounds an undrained backlog", () => {
   const response = new FakeResponse([false])
   let closed = 0
   const client = new SSEClient(response, () => { closed += 1 })
 
   client.write("first")
   client.write("second")
-  assert.equal(client.write("third"), false)
+  assert.equal(client.write("x".repeat(8 * 1024 * 1024)), false)
   assert.equal(response.destroyed, true)
   assert.equal(closed, 1)
 

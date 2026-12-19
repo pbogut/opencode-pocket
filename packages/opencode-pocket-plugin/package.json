@@ -8,7 +8,8 @@
   },
   "files": [
     "tui.js",
-    "relay.js"
+    "relay.js",
+    "sse-client.js"
   ],
   "scripts": {
     "test": "bun test .",

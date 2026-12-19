@@ -29,6 +29,16 @@ test("relay uses the connected client, authenticates calls, and targets its own 
     await reader.read()
     listener({ details: { type: "session.text.delta", data: { sessionID: "ses_1", delta: "hello" } } })
     assert.match(new TextDecoder().decode((await reader.read()).value), /hello/)
+    const output = "x".repeat(1_900_000)
+    listener({ details: { type: "session.tool.success", data: { sessionID: "ses_1", output } } })
+    listener({ details: { type: "session.execution.succeeded", data: { sessionID: "ses_1" } } })
+    let burst = ""
+    while (!burst.includes("session.execution.succeeded")) {
+      const { done, value } = await reader.read()
+      assert.equal(done, false)
+      burst += new TextDecoder().decode(value)
+    }
+    assert.ok(burst.includes(output))
     controller.abort()
   } finally {
     relay.close()
