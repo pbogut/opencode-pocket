@@ -5,7 +5,7 @@ import { composerModel, conversationUsage, isStaleObservation, latestModels, rec
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
-import { connectedTerminal, recentRootSessions, terminalCards, terminalRootId } from "./terminal-state.js"
+import { connectedTerminal, recentRootSessions, selectionPending, terminalCards, terminalRootId } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
 
@@ -313,8 +313,8 @@ function reconcileTuiRoute() {
   }
 
   if (pending?.instanceId === instanceId) {
-    if (tui.route === "session" && tui.sessionId === pending.sessionId) state.pendingTuiSelection = null
-    else return false
+    if (selectionPending(tui, pending)) return false
+    state.pendingTuiSelection = null
   }
 
   if (tui.route !== "session") return navigateTo()
@@ -2372,14 +2372,14 @@ async function switchSession(sessionId) {
   if (!instanceId || !sessionId || state.switchingSessionId || state.creatingSession) return
   const instance = instanceFor(instanceId)
   const tui = connectedTui(instance)
-  const selection = tui && !isSessionInTui(instance, sessionId) ? { instanceId, sessionId } : null
+  const selection = tui && !isSessionInTui(instance, sessionId) ? { instanceId, sessionId, routeSequence: tui.routeSequence } : null
   followTerminal(instanceId, tui?.instanceNonce, selection)
   const stillHere = navigationGuard()
   state.switchingSessionId = sessionId
   updateSessionsView()
   try {
     if (selection) await api(sessionApiPath(instanceId, sessionId, "select"), { method: "POST", body: JSON.stringify({ terminalId: tui.instanceNonce }) })
-    if (!stillHere()) return
+    if (!stillHere() || (selection && state.pendingTuiSelection !== selection)) return
     setSessionsOpen(false)
     if (!navigateTo(instanceId, sessionId)) render()
   } catch (error) {
@@ -2413,9 +2413,15 @@ async function createAndOpenSession() {
       state.sessionsById.set(sessionKey(instanceId, session.id), created)
       state.snapshot.sessions.unshift(created)
     }
-    const selection = tui && !isSessionInTui(instanceFor(instanceId), session.id) ? { instanceId, sessionId: session.id } : null
+    const selection = tui ? { instanceId, sessionId: session.id, routeSequence: tui.routeSequence } : null
+    // A terminal report can arrive before the POST completes, even when a
+    // notification opened this conversation without following the terminal.
     followTerminal(instanceId, tui?.instanceNonce, selection)
     setSessionsOpen(false)
+    if (selection && !selectionPending(connectedTui(instanceFor(instanceId)), selection)) {
+      if (!reconcileTuiRoute()) render()
+      return
+    }
     navigateTo(instanceId, session.id)
   } catch (error) {
     if (stillHere()) showToast(error.message)

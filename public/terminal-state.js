@@ -1,5 +1,12 @@
 import { indexSessions, sessionKey } from "./event-stream.js"
 
+export function selectionPending(terminal, selection) {
+  // A later route can supersede the requested one before the browser sees it.
+  // Heartbeats and renames advance sequence but leave routeSequence unchanged.
+  return terminal?.connected && terminal.route === "session"
+    && terminal.sessionId !== selection.sessionId && terminal.routeSequence === selection.routeSequence
+}
+
 export function connectedTerminal(instance, terminalId = "", sessionId = "", sessions = []) {
   const live = (instance?.terminals || []).filter((terminal) => terminal.connected)
   if (terminalId) return live.find((terminal) => terminal.instanceNonce === terminalId) || null

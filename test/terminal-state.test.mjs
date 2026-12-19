@@ -1,7 +1,17 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { connectedTerminal, recentRootSessions, terminalCards } from "../public/terminal-state.js"
+import { connectedTerminal, recentRootSessions, selectionPending, terminalCards } from "../public/terminal-state.js"
 import { indexSessions } from "../public/event-stream.js"
+
+test("pending selection yields to an acknowledgement or a superseding terminal route, including a return to the original session", () => {
+  const pending = { sessionId: "b", routeSequence: 4 }
+  const terminal = { route: "session", connected: true, sessionId: "a", sequence: 10, routeSequence: 4 }
+  assert.equal(selectionPending(terminal, pending), true)
+  assert.equal(selectionPending({ ...terminal, sessionId: "b", routeSequence: 11 }, pending), false)
+  assert.equal(selectionPending({ ...terminal, route: "home", routeSequence: 12 }, pending), false)
+  assert.equal(selectionPending({ ...terminal, sessionId: "c", routeSequence: 12 }, pending), false)
+  assert.equal(selectionPending({ ...terminal, routeSequence: 12 }, pending), false)
+})
 
 test("following a terminal never falls through to a different terminal after disconnect", () => {
   const instance = { terminals: [

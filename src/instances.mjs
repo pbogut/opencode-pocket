@@ -200,7 +200,8 @@ export class InstanceManager extends EventEmitter {
     if (previous?.instanceNonce === instanceNonce && sequence <= previous.sequence) return instance
     const directory = typeof report.directory === "string" ? report.directory : ""
     const terminalLabel = typeof report.terminalLabel === "string" ? report.terminalLabel.trim().slice(0, 256) : ""
-    const changed = !previous?.connected || previous.route !== route || previous.sessionId !== sessionId
+    const routeChanged = !previous?.connected || previous.route !== route || previous.sessionId !== sessionId
+    const changed = routeChanged
       || previous.relayUrl !== relayUrl || previous.directory !== directory || previous.terminalLabel !== terminalLabel
     const terminal = {
       connected: true,
@@ -208,6 +209,7 @@ export class InstanceManager extends EventEmitter {
       sessionId,
       instanceNonce,
       sequence,
+      routeSequence: routeChanged ? sequence : previous.routeSequence,
       pluginVersion: typeof report.pluginVersion === "string" ? report.pluginVersion : "",
       lastSeenAt: Date.now(),
       directory,

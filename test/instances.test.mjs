@@ -106,6 +106,7 @@ test("manager tracks current TUI routes and rejects stale reports", async () => 
     sequence: 3, terminalLabel: "Project / oc-1",
   })
   assert.equal((await renamed)[0].instances[0].terminals[0].terminalLabel, "Project / oc-1")
+  assert.equal(instance.tui.routeSequence, 2)
 
   manager.expireTuiStates(instance.tui.lastSeenAt + 12_001)
   assert.equal(instance.tui.connected, false)
