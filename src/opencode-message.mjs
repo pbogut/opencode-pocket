@@ -71,7 +71,7 @@ export function conversationMessages(messages, session = {}) {
     } else if (message.type === "shell") {
       parts = [{ type: "tool", tool: "bash", state: {
         status: message.time?.completed ? message.exit ? "error" : "completed" : "running",
-        input: { command: message.command }, output: message.output?.text || "", time: timeRange(message.time),
+        input: { command: message.command }, output: message.output?.output ?? message.output?.text ?? "", time: timeRange(message.time),
       } }]
     } else if (message.type === "system" || message.type === "synthetic" || message.type === "skill") {
       parts = [{ type: "text", text: message.description || message.text }]

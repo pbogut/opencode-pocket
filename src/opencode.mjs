@@ -443,10 +443,14 @@ export class OpenCodeBridge extends EventEmitter {
     }
   }
 
-  async listMessages(sid, limit = 100) {
+  async readTranscript(sid, limit) {
     const count = Math.max(1, Math.min(limit, 300))
     const data = await this.pages(`/api/session/${encodeURIComponent(sid)}/message?limit=${Math.min(count, 200)}&order=desc`, count)
-    return conversationMessages(data.reverse(), this.sessions.get(sid))
+    return data.reverse()
+  }
+
+  async listMessages(sid, limit = 100) {
+    return conversationMessages(await this.readTranscript(sid, limit), this.sessions.get(sid))
   }
 
   async listChangeTurns(sid) {
