@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto"
+import { randomUUID, timingSafeEqual } from "node:crypto"
 import http from "node:http"
 import { watch } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
@@ -10,7 +10,7 @@ import { loadPluginToken } from "./plugin-token.mjs"
 import { Notifications } from "./notifications.mjs"
 import { MAX_MESSAGE_BODY_BYTES, validateImageModelSupport, validateMessageInput } from "./message-input.mjs"
 import { publicAssets } from "./public-assets.mjs"
-import { SSEClient, sseEvent } from "./sse-client.mjs"
+import { StateClient, indexState, sseEvent } from "./sse-client.mjs"
 
 const config = loadConfig()
 const pluginToken = await loadPluginToken(config)
@@ -19,7 +19,7 @@ const notifications = new Notifications(config)
 await notifications.start()
 const publicDir = fileURLToPath(new URL("../public/", import.meta.url))
 const standalone = publicAssets.get("index.html").startsWith("/$bunfs/")
-const sseClients = new Set()
+const sseClients = new Map()
 const devMode = process.argv.includes("--dev")
 const devServerId = `${process.pid}-${Date.now()}`
 const SHUTDOWN_GRACE_MS = 3_000
@@ -54,9 +54,31 @@ async function bodyJson(req, maxBytes = 1_000_000) {
   }
 }
 
-function broadcast(type, payload) {
-  const frame = sseEvent(type, payload)
-  for (const client of sseClients) client.write(frame)
+function openStream(req, res, incremental) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  })
+  const client = new StateClient(res, () => {
+    clearInterval(timer)
+    sseClients.delete(client.id)
+  })
+  client.id = randomUUID()
+  client.incremental = incremental
+  sseClients.set(client.id, client)
+  const timer = setInterval(() => { if (!client.blocked) client.write(": heartbeat\n\n") }, 15_000)
+  req.on("close", () => client.detach())
+  return client
+}
+
+function broadcast(type, payload, legacyOnly = false) {
+  let frame
+  for (const client of sseClients.values()) {
+    if (legacyOnly && client.incremental) continue
+    client.write(frame ??= sseEvent(type, payload))
+  }
 }
 
 function browserAgentEvent(event) {
@@ -103,12 +125,17 @@ if (devMode) {
   publicWatcher.on("error", (error) => console.error("Live reload watcher failed", error))
 }
 
-manager.on("state", (state) => broadcast("state", state))
+manager.on("state", (state) => {
+  if (!sseClients.size) return
+  const next = indexState(state)
+  for (const client of sseClients.values()) client.sendState(next)
+})
 manager.on("event", (event) => {
   broadcast("agent-event", browserAgentEvent(event))
-  notifications.handleEvent(event, manager.snapshot()).catch((error) => console.error("Notification handling failed", error))
+  const snapshot = event.type === "session.completed" ? manager.snapshot() : undefined
+  notifications.handleEvent(event, snapshot).catch((error) => console.error("Notification handling failed", error))
 })
-manager.on("tui", (event) => broadcast("tui-state", event))
+manager.on("tui", (event) => broadcast("tui-state", event, true))
 manager.on("error", (error) => console.error("OpenCode discovery failed", error))
 
 function mime(path) {
@@ -197,22 +224,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true })
     }
     if (req.method === "GET" && path === "/api/events") {
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-      })
-      let timer = null
-      const client = new SSEClient(res, () => {
-        clearInterval(timer)
-        sseClients.delete(client)
-      })
-      req.on("close", () => client.detach())
-      sseClients.add(client)
-      const initialFrames = sseEvent("state", manager.snapshot()) + (devMode ? sseEvent("dev-server", { id: devServerId }) : "")
-      if (!client.write(initialFrames)) return
-      timer = setInterval(() => { if (!client.blocked) client.write(": heartbeat\n\n") }, 15_000)
+      const client = openStream(req, res, url.searchParams.get("incremental") === "1")
+      client.sendState(indexState(manager.snapshot()))
+      if (devMode) client.write(sseEvent("dev-server", { id: devServerId }))
       return
     }
 
@@ -327,7 +341,7 @@ server.listen(config.port, config.host, () => {
 
 function forceShutdown() {
   clearTimeout(forceShutdownTimer)
-  for (const client of sseClients) client.destroy()
+  for (const client of sseClients.values()) client.destroy()
   sseClients.clear()
   server.closeAllConnections?.()
   process.exit(0)
@@ -339,7 +353,7 @@ function shutdown() {
   manager.stop()
   clearTimeout(reloadTimer)
   publicWatcher?.close()
-  for (const client of sseClients) client.end()
+  for (const client of sseClients.values()) client.end()
   sseClients.clear()
   server.close((error) => {
     clearTimeout(forceShutdownTimer)

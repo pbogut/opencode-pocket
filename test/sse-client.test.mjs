@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
 import { test } from "bun:test"
-import { SSEClient, sseEvent } from "../src/sse-client.mjs"
+import { SSEClient, StateClient, indexState, sseEvent } from "../src/sse-client.mjs"
+import { applyStatePatch, indexSessions } from "../public/event-stream.js"
 
 class FakeResponse extends EventEmitter {
   constructor(results = []) {
@@ -28,6 +29,35 @@ class FakeResponse extends EventEmitter {
 
 test("SSE events use named JSON frames", () => {
   assert.equal(sseEvent("state", { connected: true }), "event: state\ndata: {\"connected\":true}\n\n")
+})
+
+test("state patches coalesce against the delivered baseline and preserve instance identity", () => {
+  const response = new FakeResponse([false])
+  const client = new StateClient(response)
+  client.incremental = true
+  const a = { instanceId: "a", id: "shared", title: "before" }
+  const b = { instanceId: "b", id: "shared" }
+  const stable = { instanceId: "c", id: "shared", title: "x".repeat(10000) }
+  const initial = { instances: [], sessions: [a, b, stable], permissions: [{ id: "perm" }] }
+  const final = {
+    instances: [{ id: "a" }], permissions: [],
+    sessions: [{ ...a, title: "after", time: { updated: 5 } }, { ...a, id: "new", time: { updated: 1 } }, stable],
+  }
+  client.sendState(indexState(initial))
+  client.sendState(indexState({ ...initial, sessions: [stable] }))
+  client.write(sseEvent("agent-event", { type: "session.completed" }))
+  client.sendState(indexState(final))
+  response.emit("drain")
+  client.sendState(indexState(structuredClone(final)))
+  assert.equal(response.frames.length, 3)
+  assert.equal(response.frames[0], sseEvent("state", initial))
+  assert.match(response.frames[1], /^event: state-patch/)
+  assert.ok(response.frames[1].length < 400)
+  const patch = JSON.parse(response.frames[1].split("data: ")[1])
+  const index = indexSessions(initial.sessions)
+  assert.deepEqual(applyStatePatch(initial, index, patch), final)
+  assert.equal(index.size, 3)
+  assert.match(response.frames[2], /session.completed/)
 })
 
 test("SSE client flushes one pending frame after backpressure clears", () => {

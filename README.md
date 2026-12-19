@@ -280,6 +280,7 @@ Herdr is optional. Pocket uses its labels for display and the OpenCode plugin fo
 GET  /api/health
 GET  /api/state
 GET  /api/events                                      SSE
+GET  /api/events?incremental=1                        SSE
 POST /api/refresh
 GET  /api/notifications
 PUT  /api/notifications/subscription
@@ -319,6 +320,7 @@ Important request and response details:
 - form replies use the question endpoint with `{ "answer": { "field-key": "value" } }`; values may be strings, numbers, booleans, or string arrays
 - permission replies require `{ "response": "once" }`, `"always"`, or `"reject"`
 - `/api/events` emits state snapshots and normalized OpenCode agent and TUI events over SSE
+- Pocket uses `/api/events?incremental=1`. Each connection starts with `state`. Subsequent `state-patch` events contain changed sessions, removed `[instanceId, sessionId]` pairs and replacements for any changed metadata fields. Terminal updates arrive in `instances`.
 
 The browser never receives the OpenCode password or plugin token. The plugin endpoint requires its bearer token, but the browser-facing UI and API have no authentication. Do not bind Pocket to an untrusted network; keep `HOST=127.0.0.1` and expose it through an authenticated private HTTPS layer such as Tailscale Serve.
 

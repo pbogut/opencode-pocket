@@ -8,9 +8,22 @@ export function indexSessions(sessions) {
   return index
 }
 
+export function applyStatePatch(snapshot, index, patch) {
+  const { sessions = [], removed = [], ...metadata } = patch
+  const next = { ...snapshot, ...metadata }
+  if (sessions.length || removed.length) {
+    for (const [instanceId, id] of removed) index.delete(sessionKey(instanceId, id))
+    for (const row of sessions) index.set(sessionKey(row.instanceId, row.id), row)
+    const updated = (row) => row.time?.updated || row.time?.created || 0
+    next.sessions = [...index.values()].sort((a, b) => updated(b) - updated(a))
+  }
+  return next
+}
+
 export function createEventStream(createSource, listeners) {
   let source = null
   let generation = 0
+  let retryTimer
 
   function connect() {
     if (source) return false
@@ -18,6 +31,16 @@ export function createEventStream(createSource, listeners) {
     const currentGeneration = ++generation
     source = next
 
+    // EventSource retries network interruptions itself. A failed HTTP response
+    // can leave it permanently CLOSED, so retry those while still subscribed.
+    next.addEventListener("error", () => {
+      if (source !== next || next.readyState !== 2) return
+      clearTimeout(retryTimer)
+      retryTimer = setTimeout(() => {
+        disconnect()
+        connect()
+      }, 3000)
+    })
     for (const [type, listener] of Object.entries(listeners)) {
       next.addEventListener(type, (event) => {
         if (source !== next || generation !== currentGeneration) return
@@ -28,6 +51,7 @@ export function createEventStream(createSource, listeners) {
   }
 
   function disconnect() {
+    clearTimeout(retryTimer)
     if (!source) return false
     const previous = source
     source = null

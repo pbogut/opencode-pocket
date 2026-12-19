@@ -1,6 +1,6 @@
 import { completionId, completionTag, isVisibleSession } from "./notification-state.js"
 import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
-import { createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
+import { applyStatePatch, createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
 import { composerModel, conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "./model-state.js"
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
@@ -322,14 +322,17 @@ function reconcileTuiRoute() {
   return rootId ? navigateTo(instanceId, rootId) : false
 }
 
-function applySnapshot(snapshot) {
+function applySnapshot(snapshot, incremental = false) {
   state.serverOffline = false
-  for (const session of snapshot.sessions) {
+  for (const session of snapshot.sessions || []) {
     const previous = sessionFor(session.instanceId, session.id)
     if (session.agent && session.agent !== previous?.agent) state.selectedAgents.set(conversationKey(session.instanceId, session.id), session.agent)
   }
-  state.sessionsById = indexSessions(snapshot.sessions)
-  state.snapshot = snapshot
+  if (incremental) state.snapshot = applyStatePatch(state.snapshot, state.sessionsById, snapshot)
+  else {
+    state.sessionsById = indexSessions(snapshot.sessions)
+    state.snapshot = snapshot
+  }
   const navigated = reconcileTuiRoute()
   if (!navigated) render()
   return navigated
@@ -3105,17 +3108,25 @@ window.addEventListener("hashchange", () => {
 let stateRecoveryTimer = 0
 let stateRecoveryInFlight = false
 
-function scheduleStateRecovery(delay = 0) {
+function cancelStateRecovery() {
   clearTimeout(stateRecoveryTimer)
+  stateRecoveryTimer = 0
+}
+
+function scheduleStateRecovery() {
+  // Give EventSource one retry before downloading the same state over HTTP.
+  // Further errors must not postpone the fallback indefinitely.
+  if (stateRecoveryTimer || stateRecoveryInFlight) return
   stateRecoveryTimer = setTimeout(async () => {
-    if (document.visibilityState !== "visible" || stateRecoveryInFlight) return
+    stateRecoveryTimer = 0
+    if (document.visibilityState !== "visible") return
     stateRecoveryInFlight = true
     try {
       await loadState()
     } finally {
       stateRecoveryInFlight = false
     }
-  }, delay)
+  }, 4000)
 }
 
 window.addEventListener("scroll", () => {
@@ -3132,32 +3143,17 @@ window.visualViewport?.addEventListener("resize", revealComposerAfterViewportRes
 window.addEventListener("resize", revealComposerAfterViewportResize)
 
 let devServerId = ""
-let resyncConversationAfterSnapshot = false
-const eventStream = createEventStream(() => new EventSource("/api/events"), {
-  open: () => {
-    clearTimeout(stateRecoveryTimer)
-    resyncConversationAfterSnapshot = true
-  },
-  error: () => scheduleStateRecovery(500),
+const eventStream = createEventStream(() => new EventSource("/api/events?incremental=1"), {
+  open: cancelStateRecovery,
+  error: scheduleStateRecovery,
   "dev-server": (event) => {
     const nextId = JSON.parse(event.data).id
     if (devServerId && devServerId !== nextId) return location.reload()
     devServerId = nextId
   },
   "dev-reload": () => location.reload(),
-  state: (event) => {
-    snapshotRequests.cancel()
-    if (resyncConversationAfterSnapshot) resetConversationRequests()
-    const navigated = applySnapshot(JSON.parse(event.data))
-    if (!resyncConversationAfterSnapshot) return
-    if (navigated || !state.routeSessionId) {
-      resyncConversationAfterSnapshot = false
-      return
-    }
-    if (!sessionFor(state.routeInstanceId, state.routeSessionId)) return
-    resyncConversationAfterSnapshot = false
-    loadConversation()
-  },
+  state: receiveState,
+  "state-patch": receiveState,
   "agent-event": (message) => {
     const event = JSON.parse(message.data)
     if ((event.type === "question.replied" || event.type === "question.rejected") && event.requestId) {
@@ -3175,16 +3171,26 @@ const eventStream = createEventStream(() => new EventSource("/api/events"), {
   },
 })
 
+function receiveState(event) {
+  snapshotRequests.cancel()
+  const snapshot = JSON.parse(event.data)
+  const incremental = event.type === "state-patch"
+  const known = sessionFor(state.routeInstanceId, state.routeSessionId)
+  if (!incremental) resetConversationRequests()
+  const navigated = applySnapshot(snapshot, incremental)
+  if ((!incremental || !known) && !navigated && sessionFor(state.routeInstanceId, state.routeSessionId)) loadConversation()
+}
+
 function suspendEventStream() {
   eventStream.disconnect()
-  clearTimeout(stateRecoveryTimer)
+  cancelStateRecovery()
   snapshotRequests.cancel()
   resetConversationRequests()
-  resyncConversationAfterSnapshot = true
 }
 
 function resumeEventStream() {
   if (document.visibilityState !== "visible" || !eventStream.connect()) return
+  scheduleStateRecovery()
   acknowledgeVisibleCompletion()
 }
 
@@ -3195,11 +3201,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", suspendEventStream)
 window.addEventListener("pageshow", resumeEventStream)
 
-if (document.visibilityState === "visible") eventStream.connect()
+resumeEventStream()
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {})
-loadState().then((navigated) => {
-  if (navigated !== undefined && !navigated && document.visibilityState === "visible" && state.routeSessionId && sessionFor(state.routeInstanceId, state.routeSessionId)) loadConversation()
-  acknowledgeVisibleCompletion()
-})
 render()
