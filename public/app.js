@@ -1,6 +1,6 @@
 import { completionId, completionTag, isVisibleSession } from "./notification-state.js"
 import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
-import { createEventStream, createLatestRequest } from "./event-stream.js"
+import { createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
 import { composerModel, conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "./model-state.js"
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
@@ -31,6 +31,7 @@ const initialFollow = savedFollow(initialRoute)
 
 const state = {
   snapshot: { instances: [], sessions: [], questions: [], permissions: [] },
+  sessionsById: new Map(),
   routeInstanceId: initialRoute.instanceId,
   routeSessionId: initialRoute.sessionId,
   messages: [],
@@ -185,7 +186,7 @@ function scopedKey(...parts) {
 }
 
 function conversationKey(instanceId = state.routeInstanceId, sessionId = state.routeSessionId) {
-  return instanceId && sessionId ? scopedKey(instanceId, sessionId) : ""
+  return instanceId && sessionId ? sessionKey(instanceId, sessionId) : ""
 }
 
 function routeMatches(instanceId, sessionId = state.routeSessionId) {
@@ -266,7 +267,7 @@ function instanceFor(id) {
 }
 
 function sessionFor(instanceId, sessionId) {
-  return state.snapshot.sessions.find((item) => item.instanceId === instanceId && item.id === sessionId)
+  return state.sessionsById.get(sessionKey(instanceId, sessionId))
 }
 
 function requestSessionId(request) {
@@ -288,7 +289,7 @@ function sessionContains(instanceId, ancestorId, sessionId) {
 function connectedTui(instance) {
   if (!instance || state.routeInstanceId !== instance.id) return null
   const selected = state.follow?.instanceId === instance.id ? state.follow.terminalId : ""
-  return connectedTerminal(instance, selected, state.routeSessionId, state.snapshot.sessions)
+  return connectedTerminal(instance, selected, state.routeSessionId, state.sessionsById)
 }
 
 function isSessionInTui(instance, sessionId) {
@@ -317,7 +318,7 @@ function reconcileTuiRoute() {
   }
 
   if (tui.route !== "session") return navigateTo()
-  const rootId = terminalRootId(tui, state.snapshot.sessions, instanceId)
+  const rootId = terminalRootId(tui, state.sessionsById, instanceId)
   return rootId ? navigateTo(instanceId, rootId) : false
 }
 
@@ -327,6 +328,7 @@ function applySnapshot(snapshot) {
     const previous = sessionFor(session.instanceId, session.id)
     if (session.agent && session.agent !== previous?.agent) state.selectedAgents.set(conversationKey(session.instanceId, session.id), session.agent)
   }
+  state.sessionsById = indexSessions(snapshot.sessions)
   state.snapshot = snapshot
   const navigated = reconcileTuiRoute()
   if (!navigated) render()
@@ -1680,7 +1682,7 @@ function updateAgentNavigation() {
   const content = app.querySelector("[data-agent-drawer-content]")
   if (!radar || !overlay || !content) return
   const instances = state.snapshot.instances || []
-  const cards = terminalCards(instances, state.snapshot.sessions)
+  const cards = terminalCards(instances, state.sessionsById)
   overlay.hidden = !state.agentDrawerOpen && !agentSwipe?.active
   const { counts } = agentSummary(cards)
   overlay.querySelector("[data-agent-drawer-summary]").textContent = [
@@ -2359,7 +2361,7 @@ function openSessionCard(instanceId, sessionId, terminalId) {
   if (state.switchingSessionId || state.creatingSession) return
   if (terminalId) {
     const tui = connectedTerminal(instanceFor(instanceId), terminalId)
-    if (!tui || terminalRootId(tui, state.snapshot.sessions, instanceId) !== sessionId) return
+    if (!tui || terminalRootId(tui, state.sessionsById, instanceId) !== sessionId) return
   }
   followTerminal(instanceId, terminalId)
   if (!navigateTo(instanceId, sessionId)) render()
@@ -2406,10 +2408,11 @@ async function createAndOpenSession() {
       body: JSON.stringify({ directory, terminalId: tui?.instanceNonce || "" }),
     })
     if (!stillHere()) return
-    state.snapshot.sessions = [
-      { ...session, instanceId },
-      ...state.snapshot.sessions.filter((item) => item.instanceId !== instanceId || item.id !== session.id),
-    ]
+    if (!sessionFor(instanceId, session.id)) {
+      const created = { ...session, instanceId }
+      state.sessionsById.set(sessionKey(instanceId, session.id), created)
+      state.snapshot.sessions.unshift(created)
+    }
     const selection = tui && !isSessionInTui(instanceFor(instanceId), session.id) ? { instanceId, sessionId: session.id } : null
     followTerminal(instanceId, tui?.instanceNonce, selection)
     setSessionsOpen(false)

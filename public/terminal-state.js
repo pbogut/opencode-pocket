@@ -1,6 +1,9 @@
+import { indexSessions, sessionKey } from "./event-stream.js"
+
 export function connectedTerminal(instance, terminalId = "", sessionId = "", sessions = []) {
   const live = (instance?.terminals || []).filter((terminal) => terminal.connected)
   if (terminalId) return live.find((terminal) => terminal.instanceNonce === terminalId) || null
+  if (Array.isArray(sessions)) sessions = indexSessions(sessions)
   const matching = sessionId ? live.filter((terminal) => terminal.route === "session"
     && (terminal.sessionId === sessionId || terminalRootId(terminal, sessions, instance.id) === sessionId)) : live
   return matching.length === 1 ? matching[0] : null
@@ -8,11 +11,12 @@ export function connectedTerminal(instance, terminalId = "", sessionId = "", ses
 
 export function terminalRootId(terminal, sessions, instanceId) {
   if (terminal.route !== "session") return ""
+  if (Array.isArray(sessions)) sessions = indexSessions(sessions)
   const seen = new Set()
   let id = terminal.sessionId
   while (id && !seen.has(id)) {
     seen.add(id)
-    const session = sessions.find((item) => item.instanceId === instanceId && item.id === id)
+    const session = sessions.get(sessionKey(instanceId, id))
     if (!session) return ""
     const parent = session.parentID || session.parentId
     if (!parent) return id
@@ -32,6 +36,7 @@ export function recentRootSessions(sessions, instanceId, directory) {
 }
 
 export function terminalCards(instances, sessions) {
+  if (Array.isArray(sessions)) sessions = indexSessions(sessions)
   return instances.flatMap((instance) => {
     const live = (instance.terminals || []).filter((terminal) => terminal.connected)
     if (!live.length) return [instance]

@@ -1,3 +1,13 @@
+export function sessionKey(instanceId, id) {
+  return JSON.stringify([instanceId, id])
+}
+
+export function indexSessions(sessions) {
+  const index = new Map()
+  for (const session of sessions) index.set(sessionKey(session.instanceId, session.id), session)
+  return index
+}
+
 export function createEventStream(createSource, listeners) {
   let source = null
   let generation = 0

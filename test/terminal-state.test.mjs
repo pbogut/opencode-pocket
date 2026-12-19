@@ -1,6 +1,7 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
 import { connectedTerminal, recentRootSessions, terminalCards } from "../public/terminal-state.js"
+import { indexSessions } from "../public/event-stream.js"
 
 test("following a terminal never falls through to a different terminal after disconnect", () => {
   const instance = { terminals: [
@@ -21,6 +22,8 @@ test("shared-server cards represent each terminal without duplicating session id
     { instanceNonce: "b", connected: true, route: "session", sessionId: "root", directory: "/b" },
   ] }, { id: "standalone", terminals: [] }]
   const cards = terminalCards(instances, [{ instanceId: "shared", id: "child", parentID: "root" }, { instanceId: "shared", id: "root" }])
+  const index = indexSessions([{ instanceId: "other", id: "child" }, { instanceId: "shared", id: "child", parentID: "root" }, { instanceId: "shared", id: "root" }])
+  assert.deepEqual(terminalCards(instances, index), cards)
   assert.deepEqual(cards.map((card) => [card.id, card.activeSessionId]), [["shared", "root"], ["shared", "root"], ["standalone", undefined]])
   assert.notEqual(cards[0].terminalId, cards[1].terminalId)
   assert.deepEqual(cards.slice(0, 2).map((card) => card.terminalLabel), ["Project / oc-1", "Terminal 2"])

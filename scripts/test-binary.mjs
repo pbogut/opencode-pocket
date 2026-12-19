@@ -46,7 +46,7 @@ try {
   assert.equal(health?.status, 200, "compiled server did not become healthy")
 
   const assets = [
-    "/", "/index.html", "/styles.css", "/app.js", "/agent-sort.js", "/model-state.js",
+    "/", "/index.html", "/styles.css", "/app.js", "/agent-sort.js", "/event-stream.js", "/model-state.js",
     "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/terminal-state.js", "/sw.js",
     "/manifest.webmanifest", "/icon.svg",
   ]
