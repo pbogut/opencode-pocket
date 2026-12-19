@@ -1,3 +1,18 @@
+export function applyMessagePatch(messages, patch) {
+  const byId = new Map(messages.map((message) => [message.info.id, message]))
+  for (const change of patch.changes || []) {
+    const before = byId.get(change.id)
+    const parts = [...(before?.parts || [])]
+    if (change.length !== undefined) parts.length = change.length
+    for (const [index, part] of change.parts || []) parts[index] = part
+    for (const [index, text] of change.append || []) {
+      parts[index] = { ...parts[index], text: parts[index].text + text }
+    }
+    byId.set(change.id, { info: change.info || before.info, parts })
+  }
+  return patch.order ? patch.order.map((id) => byId.get(id)) : [...byId.values()]
+}
+
 export function sessionKey(instanceId, id) {
   return JSON.stringify([instanceId, id])
 }

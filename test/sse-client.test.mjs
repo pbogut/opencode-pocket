@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
 import { test } from "bun:test"
-import { SSEClient, StateClient, indexState, sseEvent } from "../src/sse-client.mjs"
-import { applyStatePatch, indexSessions } from "../public/event-stream.js"
+import { SSEClient, StateClient, indexState, messagePatch, sseEvent } from "../src/sse-client.mjs"
+import { applyMessagePatch, applyStatePatch, indexSessions } from "../public/event-stream.js"
 
 class FakeResponse extends EventEmitter {
   constructor(results = []) {
@@ -29,6 +29,63 @@ class FakeResponse extends EventEmitter {
 
 test("SSE events use named JSON frames", () => {
   assert.equal(sseEvent("state", { connected: true }), "event: state\ndata: {\"connected\":true}\n\n")
+})
+
+test("message patches append only new text and reconcile parts, metadata, ordering and removals", () => {
+  const tool = { type: "tool", state: { output: "x".repeat(200000) } }
+  const text = { type: "text", text: "hello" }
+  const a = { info: { id: "a" }, parts: [tool, text] }
+  const b = { info: { id: "b" }, parts: [text] }
+  let messages = [a]
+  for (const next of [
+    [{ ...a, parts: [tool, { ...text, text: "hello world" }] }],
+    [b, { info: { ...a.info, cost: 1 }, parts: [tool, text, { type: "patch" }] }],
+    [{ ...a, parts: [tool] }],
+    [],
+  ]) {
+    const frame = messagePatch(messages, next)
+    assert.ok(frame.length < 300)
+    if (messages[0] === a) assert.match(frame, /"append":\[\[1," world"\]\]/)
+    messages = applyMessagePatch(messages, JSON.parse(frame.split("data: ")[1]))
+    assert.deepEqual(messages, next)
+    assert.equal(messagePatch(messages, next), "")
+  }
+})
+
+test("a slow message client gets one patch with every missed token", () => {
+  const response = new FakeResponse([false])
+  const client = new StateClient(response)
+  const messages = (text) => [{ info: { id: "m" }, parts: [{ type: "text", text }] }]
+  client.sendMessages(messages("a"))
+  for (let i = 1; i <= 1500; i++) client.sendMessages(messages("a" + "b".repeat(i)))
+  response.emit("drain")
+  assert.equal(response.frames.length, 2)
+  const patch = JSON.parse(response.frames[1].split("data: ")[1])
+  assert.deepEqual(applyMessagePatch(messages("a"), patch), messages("a" + "b".repeat(1500)))
+  assert.equal(client.closed, false)
+})
+
+test("one socket coalesces state and messages independently and drops a queued conversation after switching", () => {
+  const response = new FakeResponse([false, false])
+  const client = new StateClient(response)
+  client.incremental = true
+  const old = [{ info: { id: "shared" }, parts: [{ type: "text", text: "old" }] }]
+  const current = [{ info: { id: "shared" }, parts: [{ type: "text", text: "new" }] }]
+  const stream = (rows) => ({ subscribe: (peer) => peer.sendMessages(rows), unsubscribe() {} })
+  client.sendState(indexState({ sessions: [] }))
+  client.watch(1, stream(old))
+  client.sendState(indexState({ sessions: [{ instanceId: "a", id: "s" }] }))
+  client.watch(3, stream(current))
+  client.watch(2, stream(old))
+  response.emit("drain")
+  response.emit("drain")
+  assert.equal(response.frames.length, 3)
+  assert.match(response.frames[1], /^event: state-patch/)
+  assert.equal(response.frames[2], sseEvent("messages", { generation: 3, messages: current }))
+  client.sendMessages(old)
+  assert.match(response.frames[3], /^event: message-patch\ndata: {"generation":3,/)
+  client.watch(4, null)
+  assert.equal(client.subscription.stream, null)
 })
 
 test("state patches coalesce against the delivered baseline and preserve instance identity", () => {

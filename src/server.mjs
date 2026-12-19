@@ -11,6 +11,7 @@ import { Notifications } from "./notifications.mjs"
 import { MAX_MESSAGE_BODY_BYTES, validateImageModelSupport, validateMessageInput } from "./message-input.mjs"
 import { publicAssets } from "./public-assets.mjs"
 import { StateClient, indexState, sseEvent } from "./sse-client.mjs"
+import { MessageStream } from "./message-stream.mjs"
 
 const config = loadConfig()
 const pluginToken = await loadPluginToken(config)
@@ -20,6 +21,7 @@ await notifications.start()
 const publicDir = fileURLToPath(new URL("../public/", import.meta.url))
 const standalone = publicAssets.get("index.html").startsWith("/$bunfs/")
 const sseClients = new Map()
+const messageStreams = new Map()
 const devMode = process.argv.includes("--dev")
 const devServerId = `${process.pid}-${Date.now()}`
 const SHUTDOWN_GRACE_MS = 3_000
@@ -64,6 +66,7 @@ function openStream(req, res, incremental) {
   const client = new StateClient(res, () => {
     clearInterval(timer)
     sseClients.delete(client.id)
+    client.unwatch()
   })
   client.id = randomUUID()
   client.incremental = incremental
@@ -126,11 +129,30 @@ if (devMode) {
 }
 
 manager.on("state", (state) => {
+  for (const stream of messageStreams.values()) {
+    const bridge = manager.get(stream.instanceId)?.bridge
+    // Keep the subscription until the browser sees the removal or the
+    // instance returns. A blocked socket may coalesce removal and re-add.
+    if (!bridge) continue
+    if (bridge !== stream.bridge || (!stream.connected && bridge.connected)) {
+      stream.bridge = bridge
+      stream.reconnect()
+    }
+    stream.connected = bridge.connected
+  }
   if (!sseClients.size) return
   const next = indexState(state)
   for (const client of sseClients.values()) client.sendState(next)
 })
 manager.on("event", (event) => {
+  if (event.type === "server.connected") {
+    // The local relay can stay connected while its upstream reconnects.
+    for (const stream of messageStreams.values()) {
+      if (stream.instanceId === event.instanceId) stream.reconnect()
+    }
+  } else if (event.raw?.type && event.sessionId) {
+    messageStreams.get(JSON.stringify([event.instanceId, event.sessionId]))?.handleEvent(event.raw)
+  }
   broadcast("agent-event", browserAgentEvent(event))
   const snapshot = event.type === "session.completed" ? manager.snapshot() : undefined
   notifications.handleEvent(event, snapshot).catch((error) => console.error("Notification handling failed", error))
@@ -230,7 +252,32 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    let match = path.match(/^\/api\/instances\/([^/]+)\/sessions$/)
+    let match = path.match(/^\/api\/events\/([^/]+)\/conversation$/)
+    if (match && req.method === "PUT") {
+      const { generation, instanceId, sessionId } = await bodyJson(req) || {}
+      const client = sseClients.get(match[1])
+      if (!client?.incremental) return json(res, 404, { error: "Stream closed" })
+      if (!Number.isSafeInteger(generation) || generation < 1 || typeof instanceId !== "string"
+        || typeof sessionId !== "string" || Boolean(instanceId) !== Boolean(sessionId)) {
+        return json(res, 400, { error: "Invalid conversation subscription" })
+      }
+      if (generation <= client.subscription.generation) return json(res, 200, { ok: true })
+      let stream = null
+      if (sessionId) {
+        const key = JSON.stringify([instanceId, sessionId])
+        stream = messageStreams.get(key)
+        if (!stream) {
+          const bridge = manager.get(instanceId)?.bridge
+          if (!bridge) return json(res, 409, { error: "Instance disconnected" })
+          stream = new MessageStream(bridge, sessionId, instanceId, () => messageStreams.delete(key))
+          messageStreams.set(key, stream)
+        }
+      }
+      client.watch(generation, stream)
+      return json(res, 200, { ok: true })
+    }
+
+    match = path.match(/^\/api\/instances\/([^/]+)\/sessions$/)
     if (match && req.method === "POST") {
       const input = await bodyJson(req)
       const directory = typeof input.directory === "string" ? input.directory.trim() : ""
@@ -245,11 +292,13 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, await bridge.listMessages(sid, Number(url.searchParams.get("limit") || 100)))
     }
     if (match && req.method === "POST") {
-      const bridge = manager.bridge(decodeURIComponent(match[1]))
+      const instanceId = decodeURIComponent(match[1])
+      const bridge = manager.bridge(instanceId)
       const sid = decodeURIComponent(match[2])
       const input = validateMessageInput(await bodyJson(req, MAX_MESSAGE_BODY_BYTES))
       if (input.model && input.images.length > 0) validateImageModelSupport(input, await bridge.listModels(sid))
       await bridge.sendMessage(sid, input.text, input.agent, input.images, input.model)
+      messageStreams.get(JSON.stringify([instanceId, sid]))?.scheduleRefresh()
       return json(res, 202, { ok: true })
     }
 

@@ -281,6 +281,7 @@ GET  /api/health
 GET  /api/state
 GET  /api/events                                      SSE
 GET  /api/events?incremental=1                        SSE
+PUT  /api/events/:streamId/conversation
 POST /api/refresh
 GET  /api/notifications
 PUT  /api/notifications/subscription
@@ -321,6 +322,10 @@ Important request and response details:
 - permission replies require `{ "response": "once" }`, `"always"`, or `"reject"`
 - `/api/events` emits state snapshots and normalized OpenCode agent and TUI events over SSE
 - Pocket uses `/api/events?incremental=1`. Each connection starts with `state`. Subsequent `state-patch` events contain changed sessions, removed `[instanceId, sessionId]` pairs and replacements for any changed metadata fields. Terminal updates arrive in `instances`.
+- `PUT /api/events/:streamId/conversation` subscribes the same connection to one conversation. Use the `streamId` from the initial `state` and send `{ "generation": 1, "instanceId": "...", "sessionId": "..." }`. Increase `generation` on every switch. Send two empty IDs to unsubscribe. The server ignores older generations.
+- A subscription starts with `messages` for the latest 120 transcript records. `message-patch` events carry changed message metadata, parts and text additions. An optional `order` lists the remaining message IDs in display order. The browser ignores events from previous subscription generations.
+
+Pocket shares one transcript per watched server and session. Text and reasoning fragments come from OpenCode events. For tool results and other transcript changes, Pocket usually reads the last six records from OpenCode. It reads the full window again after a gap, a history rewrite or an upstream reconnect. A slow browser receives a patch against its own last update when its connection can accept data again.
 
 The browser never receives the OpenCode password or plugin token. The plugin endpoint requires its bearer token, but the browser-facing UI and API have no authentication. Do not bind Pocket to an untrusted network; keep `HOST=127.0.0.1` and expose it through an authenticated private HTTPS layer such as Tailscale Serve.
 
