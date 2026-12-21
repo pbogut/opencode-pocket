@@ -14,6 +14,14 @@ test("agent sorting defaults to deterministic path order", () => {
   assert.deepEqual(sortAgentItems(agents, "path").map((agent) => agent.id), ["one", "two", "four", "three"])
 })
 
+test("Herdr is the default with spaces and flat sorts remain selectable", () => {
+  assert.equal(normalizeAgentSort(null, true), "herdr")
+  assert.equal(normalizeAgentSort("herdr", true), "herdr")
+  assert.equal(normalizeAgentSort("herdr", false), "path")
+  assert.equal(normalizeAgentSort(null, false), "path")
+  for (const mode of ["path", "recent", "status"]) assert.equal(normalizeAgentSort(mode, true), mode)
+})
+
 test("agent sorting supports recent activity", () => {
   assert.deepEqual(sortAgentItems(agents, "recent").map((agent) => agent.id), ["four", "three", "one", "two"])
 })

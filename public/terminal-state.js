@@ -105,3 +105,34 @@ export function terminalCards(instances, sessions) {
     }))
   })
 }
+
+const byName = new Intl.Collator(undefined, { numeric: true })
+
+export function terminalSpaces(terminals) {
+  const spaces = new Map()
+  const other = { key: "other", name: "Other terminals", terminals: [] }
+  for (const card of terminals) {
+    const herdr = card.tui.herdr
+    if (!herdr) {
+      other.terminals.push(card)
+      continue
+    }
+    const { spaceId, spaceName, spaceOrder } = herdr
+    if (!spaces.has(spaceId)) {
+      spaces.set(spaceId, { key: `space:${spaceId}`, name: spaceName, order: spaceOrder ?? Infinity, terminals: [] })
+    }
+    const group = spaces.get(spaceId)
+    if (group.order === Infinity && spaceOrder !== undefined) group.order = spaceOrder
+    group.terminals.push(card)
+  }
+  const groups = [...spaces.values()].sort((a, b) => a.order - b.order || byName.compare(a.name, b.name))
+  for (const group of groups) {
+    group.terminals.sort((a, b) => {
+      const left = a.tui.herdr
+      const right = b.tui.herdr
+      return (left.tabOrder ?? Infinity) - (right.tabOrder ?? Infinity) || byName.compare(left.tabName, right.tabName)
+    })
+  }
+  if (other.terminals.length) groups.push(other)
+  return groups
+}

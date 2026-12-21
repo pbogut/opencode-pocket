@@ -8,13 +8,14 @@ import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-messa
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
 import { canRecordAudio, hexAvailable, HexRecorder } from "./hex-dictation.js"
-import { connectedTerminal, isListedSession, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId } from "./terminal-state.js"
+import { connectedTerminal, isListedSession, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId, terminalSpaces } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
 const desktop = window.matchMedia("(min-width: 960px)")
 
 const DRAFTS_KEY = "opencode-pocket-drafts-v1"
 const AGENT_SORT_KEY = "opencode-pocket-agent-sort-v1"
+const COLLAPSED_GROUPS_KEY = "opencode-pocket-collapsed-terminal-groups-v1"
 const DRAWER_TAB_KEY = "opencode-pocket-drawer-tab-v1"
 const SIDEBAR_COLLAPSED_KEY = "opencode-pocket-sidebar-collapsed-v1"
 const SERVER_PREFERENCES_KEY = "opencode-pocket-servers-v1"
@@ -115,6 +116,7 @@ const state = {
   quickMessagesReplaceDraft: false,
   quickMessageSending: "",
   agentSort: loadAgentSort(),
+  collapsedGroups: loadCollapsedGroups(),
   serverOffline: false,
   retryingServer: false,
 }
@@ -145,9 +147,18 @@ function persistDrafts() {
 
 function loadAgentSort() {
   try {
-    return normalizeAgentSort(localStorage.getItem(AGENT_SORT_KEY))
+    return localStorage.getItem(AGENT_SORT_KEY)
   } catch {
-    return "path"
+    return null
+  }
+}
+
+function loadCollapsedGroups() {
+  try {
+    const groups = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) || "[]")
+    return new Set(Array.isArray(groups) ? groups : [])
+  } catch {
+    return new Set()
   }
 }
 
@@ -1114,16 +1125,17 @@ function renderAgentSummary(instances) {
   return summary + alert
 }
 
-function renderAgentSort() {
+function renderAgentSort(mode, hasHerdr) {
   const options = [
+    ...(hasHerdr ? [["herdr", "Herdr"]] : []),
     ["path", "Path"],
     ["recent", "Recency"],
     ["status", "Status"],
-  ].map(([value, label]) => `<option value="${value}" ${state.agentSort === value ? "selected" : ""}>${label}</option>`).join("")
+  ].map(([value, label]) => `<option value="${value}" ${mode === value ? "selected" : ""}>${label}</option>`).join("")
   return `<label class="agent-sort"><span>Sort by</span><select data-agent-sort aria-label="Sort terminals">${options}</select></label>`
 }
 
-function sortedAgentItems(instances) {
+function sortedAgentItems(instances, mode) {
   return sortAgentItems(instances.map((instance) => {
     const { session, status } = agentStatus(instance)
     return {
@@ -1135,14 +1147,15 @@ function sortedAgentItems(instances) {
       status: status.className,
       statusDetails: status,
     }
-  }), state.agentSort)
+  }), mode)
 }
 
-function renderNavigationCard(instance, session, status, details) {
+function renderNavigationCard(instance, session, status, details, tabName = "") {
   const openable = session && instance.connected
   const title = session ? titleFor(session) : instance.tui?.route === "home" ? "Home" : "No active session"
   const current = openable && routeMatches(instance.id, session.id) && (connectedTui(instance)?.instanceNonce || "") === (instance.terminalId || "")
   return `<button type="button" class="agent-card" ${current ? 'aria-current="true"' : ""} ${openable ? `data-open-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}" data-terminal-id="${esc(instance.terminalId || "")}"` : "disabled"}>
+    ${tabName ? `<span class="terminal-tab" title="${esc(tabName)}">${esc(tabName)}</span>` : ""}
     <span class="agent-main">
       <span class="agent-title">${esc(title)}</span>
       ${details.filter(Boolean).map((detail) => `<span class="agent-subtitle">${esc(detail)}</span>`).join("")}
@@ -1151,12 +1164,37 @@ function renderNavigationCard(instance, session, status, details) {
   </button>`
 }
 
+function renderTerminalCard(card, session, status, tabName) {
+  const details = tabName ? [] : [card.terminalLabel, card.path?.directory]
+  if (state.snapshot.instances.length > 1) details.push(instanceTitle(card))
+  return renderNavigationCard(card, session, status, details, tabName)
+}
+
+function renderTerminalGroup(group, index) {
+  const expanded = !state.collapsedGroups.has(group.key)
+  const cards = group.terminals.map((card) => {
+    const { session, status } = agentStatus(card)
+    return renderTerminalCard(card, session, status, card.tui.herdr?.tabName)
+  }).join("")
+  return `<section class="terminal-group">
+    <div class="server-heading">
+      <h3><button type="button" class="server-toggle" data-toggle-group="${esc(group.key)}" aria-expanded="${expanded}" aria-controls="terminal-group-${index}">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        <span>${esc(group.name)}</span><span class="server-count">${group.terminals.length}</span>
+      </button></h3>
+    </div>
+    <div id="terminal-group-${index}" ${expanded ? "" : "hidden"}><div class="agent-list">${cards}</div></div>
+  </section>`
+}
+
 function renderAgentList(terminals) {
   if (!terminals.length) return `<div class="empty">No terminals connected.</div>`
-  return `${renderAgentSort()}<div class="agent-list">${sortedAgentItems(terminals).map(({ instance, session, statusDetails }) =>
-    renderNavigationCard(instance, session, statusDetails, [
-      instance.terminalLabel, instance.path?.directory, state.snapshot.instances.length > 1 && instanceTitle(instance),
-    ])
+  const hasHerdr = terminals.some((card) => card.tui.herdr)
+  const mode = normalizeAgentSort(state.agentSort, hasHerdr)
+  const sort = renderAgentSort(mode, hasHerdr)
+  if (mode === "herdr") return sort + terminalSpaces(terminals).map(renderTerminalGroup).join("")
+  return `${sort}<div class="agent-list">${sortedAgentItems(terminals, mode).map(({ instance, session, statusDetails }) =>
+    renderTerminalCard(instance, session, statusDetails)
   ).join("")}</div>`
 }
 
@@ -2051,9 +2089,11 @@ function updateAgentNavigation() {
   const drawerHtml = sessions ? renderServerSessions(instances, search.value) : renderAgentList(terminals)
   if (state.renderedAgentNavigation !== drawerHtml) {
     const focusedServer = document.activeElement?.dataset.toggleServer
+    const focusedGroup = document.activeElement?.dataset.toggleGroup
     content.innerHTML = drawerHtml
     state.renderedAgentNavigation = drawerHtml
     if (focusedServer) content.querySelector(`[data-toggle-server="${CSS.escape(focusedServer)}"]`)?.focus({ preventScroll: true })
+    if (focusedGroup) content.querySelector(`[data-toggle-group="${CSS.escape(focusedGroup)}"]`)?.focus({ preventScroll: true })
   }
 }
 
@@ -3200,7 +3240,7 @@ app.addEventListener("change", (event) => {
   }
   const agentSort = event.target.closest("[data-agent-sort]")
   if (agentSort) {
-    state.agentSort = normalizeAgentSort(agentSort.value)
+    state.agentSort = agentSort.value
     persistAgentSort()
     state.renderedAgentNavigation = ""
     render()
@@ -3265,6 +3305,15 @@ app.addEventListener("click", async (event) => {
   }
   if (target.dataset.drawerTab) {
     selectDrawerTab(target.dataset.drawerTab)
+    return
+  }
+  if (target.dataset.toggleGroup) {
+    const key = target.dataset.toggleGroup
+    if (state.collapsedGroups.has(key)) state.collapsedGroups.delete(key)
+    else state.collapsedGroups.add(key)
+    try { localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...state.collapsedGroups])) } catch {}
+    updateAgentNavigation()
+    app.querySelector(`[data-toggle-group="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" })
     return
   }
   if (target.dataset.toggleServer || target.dataset.moreSessions) {

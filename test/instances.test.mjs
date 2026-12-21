@@ -116,6 +116,74 @@ test("manager tracks current TUI routes and rejects stale reports", async () => 
   manager.stop()
 })
 
+test("Herdr changes update the sidebar without changing routes or publishing private fields", async () => {
+  const manager = new InstanceManager({}, { Bridge: FakeBridge })
+  const report = {
+    serverUrl: "http://127.0.0.1:4202", instanceNonce: "tui", route: "session", sessionId: "ses_shared",
+    terminalLabel: "chatrix / oc-1", relayUrl: "http://127.0.0.1:4203",
+  }
+  const space = { spaceId: "a", spaceName: "chatrix", tabName: "oc-1", spaceOrder: 1, tabOrder: 0 }
+  try {
+    const instance = await manager.updateTuiState({ ...report, sequence: 1 })
+    const updates = []
+    manager.on("state", (state) => updates.push(state.instances[0].terminals[0]))
+    await manager.updateTuiState({ ...report, sequence: 2, herdr: { ...space, labels: { secret: true } } })
+    assert.deepEqual(updates[0].herdr, space)
+    assert.equal(JSON.stringify(manager.snapshot()).includes("secret"), false)
+    await manager.updateTuiState({ ...report, sequence: 3, herdr: { ...space } })
+    assert.equal(updates.length, 1)
+    await manager.updateTuiState({ ...report, sequence: 4, herdr: { ...space, tabOrder: 2 } })
+    await manager.updateTuiState({ ...report, sequence: 5, herdr: { ...space, spaceId: "b", tabOrder: -1 } })
+    assert.equal(updates[1].herdr.tabOrder, 2)
+    assert.equal(updates[2].herdr.spaceId, "b")
+    assert.equal(updates[2].herdr.tabOrder, undefined)
+    await manager.updateTuiState({ ...report, sequence: 6, herdr: { ...space, spaceId: {} } })
+    assert.equal(updates[3].herdr, undefined)
+    assert.equal(instance.tui.routeSequence, 1)
+  } finally { manager.stop() }
+})
+
+test("core labels retain window order only for matching spaces and tabs", async () => {
+  const manager = new InstanceManager({}, { Bridge: FakeBridge })
+  const report = { serverUrl: "http://127.0.0.1:4203", instanceNonce: "tui", route: "home" }
+  const labels = { spaceId: "a", spaceName: "chatrix", tabName: "oc-10" }
+  const ordered = { ...labels, spaceOrder: 1, tabOrder: 0 }
+  try {
+    const current = () => manager.snapshot().instances[0].tui.herdr
+    await manager.updateTuiState({ ...report, sequence: 1, herdr: ordered })
+    await manager.updateTuiState({ ...report, sequence: 2, herdr: labels })
+    assert.deepEqual(current(), ordered)
+    await manager.updateTuiState({ ...report, sequence: 3, herdr: { ...labels, tabName: "another" } })
+    assert.equal(current().tabOrder, undefined)
+    assert.equal(current().spaceOrder, 1)
+    await manager.updateTuiState({ ...report, sequence: 4, herdr: { ...labels, spaceId: "b" } })
+    assert.equal(current().spaceOrder, undefined)
+  } finally { manager.stop() }
+})
+
+test("the newest space position survives cached heartbeats and a closed window across servers", async () => {
+  const manager = new InstanceManager({}, { Bridge: FakeBridge })
+  const report = (port, sequence, spaceOrder) => manager.updateTuiState({
+    serverUrl: `http://127.0.0.1:${port}`, route: "home", instanceNonce: `tui-${port}`, sequence,
+    herdr: { spaceId: "z", spaceName: "Z", tabName: `oc-${port}`, spaceOrder },
+  })
+  try {
+    await report(4201, 1, 2)
+    await report(4202, 1, 2)
+    await report(4202, 2, 0)
+    await report(4201, 2, 2) // cached before the move
+    await report(4201, 3)
+    await report(4202, 3)
+    assert.deepEqual(manager.snapshot().instances.map((i) => i.terminals[0].herdr.spaceOrder), [0, 0])
+    await report(4201, 4, 0)
+    await manager.add("http://127.0.0.1:4201", { source: "service" })
+    manager.removeTuiState({ serverUrl: "http://127.0.0.1:4201", instanceNonce: "tui-4201" })
+    await report(4202, 4, 1)
+    await report(4201, 5)
+    assert.deepEqual(manager.snapshot().instances.map((i) => i.terminals[0].herdr.spaceOrder), [1, 1])
+  } finally { manager.stop() }
+})
+
 test("plugin reports discover loopback instances and own their lifecycle", async () => {
   const manager = new InstanceManager({
     openCodeUrl: "",

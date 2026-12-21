@@ -242,6 +242,11 @@ body.changes-open { overflow: hidden; }
 .session-search:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .agent-drawer-content { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 6px 14px calc(18px + env(safe-area-inset-bottom)); }
 .agent-drawer-content .agent-list { padding: 0; }
+.terminal-group .server-heading { padding: 2px 0; }
+.terminal-group .agent-list { gap: 4px; padding-left: 12px; }
+.terminal-group .agent-card { min-height: 46px; gap: 8px; padding: 8px 10px; border-radius: 10px; }
+.terminal-group .agent-title { font-size: 13px; font-weight: 500; }
+.terminal-tab { flex: none; max-width: 32%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 700; color: var(--accent); }
 .server-sessions + .server-sessions { margin-top: 6px; border-top: 1px solid var(--line); }
 .server-heading { position: sticky; top: -6px; z-index: 1; background: var(--bg); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0 8px; }
 .server-heading h3 { flex: 1; min-width: 0; margin: 0; font-size: 14px; overflow-wrap: anywhere; }

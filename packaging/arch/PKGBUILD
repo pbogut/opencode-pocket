@@ -51,6 +51,7 @@ package() {
   cd "${_pkgname}"
 
   install -Dm755 dist/opencode-pocket "${pkgdir}/usr/bin/opencode-pocket"
+  install -Dm644 packages/opencode-pocket-plugin/herdr.js "${pkgdir}/usr/lib/${_pkgname}/plugin/herdr.js"
   install -Dm644 packages/opencode-pocket-plugin/tui.js "${pkgdir}/usr/lib/${_pkgname}/plugin/tui.js"
   install -Dm644 packages/opencode-pocket-plugin/relay.js "${pkgdir}/usr/lib/${_pkgname}/plugin/relay.js"
   install -Dm644 packages/opencode-pocket-plugin/sse-client.js "${pkgdir}/usr/lib/${_pkgname}/plugin/sse-client.js"

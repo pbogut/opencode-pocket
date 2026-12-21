@@ -1,4 +1,4 @@
-const SORT_MODES = new Set(["path", "recent", "status"])
+const FLAT_SORT_MODES = new Set(["path", "recent", "status"])
 const STATUS_ORDER = new Map([
   ["attention", 0],
   ["busy", 1],
@@ -7,8 +7,9 @@ const STATUS_ORDER = new Map([
   ["offline", 3],
 ])
 
-export function normalizeAgentSort(value) {
-  return SORT_MODES.has(value) ? value : "path"
+export function normalizeAgentSort(value, hasHerdr = false) {
+  if (FLAT_SORT_MODES.has(value)) return value
+  return hasHerdr ? "herdr" : "path"
 }
 
 function compareText(left, right) {

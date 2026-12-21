@@ -1,6 +1,6 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { connectedTerminal, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards } from "../public/terminal-state.js"
+import { connectedTerminal, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalSpaces } from "../public/terminal-state.js"
 import { indexSessions } from "../public/event-stream.js"
 
 test("pending selection yields to an acknowledgement or a superseding terminal route, including a return to the original session", () => {
@@ -37,6 +37,43 @@ test("shared-server cards represent each terminal without duplicating session id
   assert.deepEqual(cards.map((card) => [card.id, card.activeSessionId]), [["shared", "root"], ["shared", "root"], ["standalone", undefined]])
   assert.notEqual(cards[0].terminalId, cards[1].terminalId)
   assert.deepEqual(cards.slice(0, 2).map((card) => card.terminalLabel), ["Project / oc-1", "Terminal 2"])
+})
+
+test("Herdr spaces group by ID across servers and preserve distinct terminals in window order", () => {
+  const terminal = (id, herdr) => ({ connected: true, instanceNonce: id, route: "session", sessionId: "same", herdr })
+  const space = { spaceId: "a", spaceName: "chatrix", spaceOrder: 3, tabName: "oc-1", tabOrder: 4 }
+  const cards = terminalCards([
+    { id: "shared", terminals: [
+      terminal("outside"), terminal("first", space),
+      terminal("elsewhere", { ...space, spaceId: "b", spaceOrder: 0 }),
+      { ...terminal("closed", space), connected: false },
+    ] },
+    { id: "standalone", terminals: [terminal("second", { ...space, tabName: "oc-2", tabOrder: 0 })] },
+  ], [{ instanceId: "shared", id: "same" }, { instanceId: "standalone", id: "same" }])
+  const groups = terminalSpaces(cards)
+  assert.deepEqual(groups.map((group) => group.name), ["chatrix", "chatrix", "Other terminals"])
+  assert.notEqual(groups[0].key, groups[1].key)
+  assert.deepEqual(groups.map((group) => group.terminals.map((card) => card.terminalId)), [
+    ["elsewhere"], ["second", "first"], ["outside"],
+  ])
+  assert.deepEqual(groups[1].terminals.map((card) => card.id), ["standalone", "shared"])
+})
+
+test("Herdr core labels use natural tab order and a rename keeps the space key", () => {
+  const cards = ["oc-10", "oc-2", "oc-1"].map((tabName) => ({
+    tui: { herdr: { spaceId: "s1", spaceName: "chatrix", tabName } },
+  }))
+  const [before] = terminalSpaces(cards)
+  assert.deepEqual(before.terminals.map((card) => card.tui.herdr.tabName), ["oc-1", "oc-2", "oc-10"])
+  for (const card of cards) card.tui.herdr.spaceName = "chat"
+  const [after] = terminalSpaces(cards)
+  assert.equal(after.key, before.key)
+  assert.equal(after.name, "chat")
+})
+
+test("a space uses the window position reported by any of its terminals", () => {
+  const card = (spaceId, spaceOrder) => ({ tui: { herdr: { spaceId, spaceOrder, spaceName: spaceId, tabName: "oc" } } })
+  assert.deepEqual(terminalSpaces([card("Z"), card("A", 1), card("Z", 0)]).map((g) => g.name), ["Z", "A"])
 })
 
 test("a root URL can only infer a terminal when its entire session family matches one terminal", () => {

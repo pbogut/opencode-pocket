@@ -146,7 +146,7 @@ Quit and restart OpenCode after installing the plugin. OpenCode 2.0 can hot-relo
 
 The plugin starts a token-authenticated loopback relay through its connected OpenCode client. This lets Pocket use a standalone server without copying its generated password. Only local HTTP OpenCode servers are registered. Browser snapshots never contain relay addresses or credentials.
 
-In Herdr, the plugin uses `HC_TERMINAL_ID` to look up the terminal's space and tab in `hc ls --json`. It sends Pocket only the matching display label and checks for renames once a minute. If the label is unavailable, the card shows a terminal number.
+In Herdr, the plugin matches `HC_TERMINAL_ID` against `herdr-app ls` once a minute. It reports the matching space ID, space and tab names, and their positions. If the window is closed, the plugin uses the terminal's `hc get` labels. Ambiguous labels stay on individual cards. Without a label, the card shows a terminal number.
 
 When synchronization is active:
 
@@ -165,7 +165,7 @@ On screens at least 960 pixels wide, the sidebar stays beside the conversation. 
 
 Tap a tab or swipe across the tab strip. Pocket remembers your choice in this browser. The default is **Terminals** when a terminal is connected, otherwise **Sessions**.
 
-- **Terminals** shows one card per connected terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. Sort by path, recency, or status.
+- **Terminals** shows one card per connected OpenCode terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. With Herdr, the default is **Sort by → Herdr**. Each space lists its tabs in window order, with unmatched terminals under **Other terminals**. Tap a space heading to collapse or expand it. Choose **Path**, **Recency**, or **Status** for a flat list. Pocket remembers your sort and collapsed spaces in this browser.
 - **Sessions** opens conversations independently of terminal navigation. Tap a server heading to expand or collapse its list. A single server starts expanded. With multiple servers, all start collapsed. Pocket remembers your choices in this browser.
 
 Each heading shows the number of root sessions on that server. Expand it to see the 10 most recent, then use `Show more` for older sessions. Searching by title or directory reveals matches across all servers, including collapsed ones. Clear the search to restore your layout.
@@ -302,7 +302,7 @@ The TUI plugin accepts `OPENCODE_POCKET_URL`, which defaults to `http://127.0.0.
 
 Discovered shared servers use credentials from their private registration file. CLI relays use Pocket's shared plugin token. `OPENCODE_USERNAME` and `OPENCODE_PASSWORD` configure the fixed-server fallback. Session metadata takes precedence over `OPENCODE_DIRECTORY` for location-scoped catalogs and new sessions.
 
-Herdr is optional. Pocket uses its labels for display and the OpenCode plugin for terminal discovery and control.
+Herdr is optional. Pocket uses its space and tab information for display and the OpenCode plugin for terminal discovery and control.
 
 ## Pocket API
 

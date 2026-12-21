@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { EventEmitter } from "node:events"
+import { isDeepStrictEqual } from "node:util"
 import { OpenCodeDiscovery } from "./discovery.mjs"
 import { OpenCodeBridge } from "./opencode.mjs"
 import { isListedSession, terminalRootId } from "../public/terminal-state.js"
@@ -37,6 +38,20 @@ function invalidPluginReport(field) {
   return error
 }
 
+function herdrMetadata(value, previous) {
+  if (!value) return
+  const { spaceId, spaceName, tabName } = value
+  if (![spaceId, spaceName, tabName].every((field) => typeof field === "string" && field.trim() && field.length <= 256)) return
+  const herdr = { spaceId: spaceId.trim(), spaceName: spaceName.trim(), tabName: tabName.trim() }
+  for (const key of ["spaceOrder", "tabOrder"]) {
+    if (Number.isSafeInteger(value[key]) && value[key] >= 0) herdr[key] = value[key]
+  }
+  if (previous?.spaceId === herdr.spaceId && previous.tabName === herdr.tabName && previous.tabOrder !== undefined) {
+    herdr.tabOrder ??= previous.tabOrder
+  }
+  return herdr
+}
+
 function primarySource(sources) {
   return ["configured", "service", "plugin", "discovered"].find((source) => sources.has(source)) || "discovered"
 }
@@ -49,6 +64,7 @@ export class InstanceManager extends EventEmitter {
     this.discovery = options.discovery || new OpenCodeDiscovery({ file: config.openCodeServiceFile })
     this.instances = new Map()
     this.reportSequences = new Map()
+    this.herdrSpaceOrder = new Map()
     this.maintenanceTimer = null
     this.discovery.on("up", (endpoint) => {
       this.add(endpoint.url, { source: "service", password: endpoint.password }).catch((error) => this.emit("error", error))
@@ -207,9 +223,16 @@ export class InstanceManager extends EventEmitter {
     if (previous?.instanceNonce === instanceNonce && sequence <= previous.sequence) return instance
     const directory = typeof report.directory === "string" ? report.directory : ""
     const terminalLabel = typeof report.terminalLabel === "string" ? report.terminalLabel.trim().slice(0, 256) : ""
+    const herdr = herdrMetadata(report.herdr, previous?.herdr)
+    // Each TUI caches the layout between lookups. A heartbeat or a closed
+    // window must not undo a move observed by another tab in the same space.
+    if (herdr?.spaceOrder !== undefined && (previous?.herdr?.spaceId !== herdr.spaceId || previous.herdr.spaceOrder !== herdr.spaceOrder)) {
+      this.herdrSpaceOrder.set(herdr.spaceId, herdr.spaceOrder)
+    }
     const routeChanged = !previous?.connected || previous.route !== route || previous.sessionId !== sessionId
     const changed = routeChanged
       || previous.relayUrl !== relayUrl || previous.directory !== directory || previous.terminalLabel !== terminalLabel
+      || !isDeepStrictEqual(previous.herdr, herdr)
     const terminal = {
       connected: true,
       route,
@@ -221,6 +244,7 @@ export class InstanceManager extends EventEmitter {
       lastSeenAt: Date.now(),
       directory,
       terminalLabel,
+      herdr,
       relayUrl,
     }
     instance.terminals.set(instanceNonce, terminal)
@@ -258,6 +282,9 @@ export class InstanceManager extends EventEmitter {
   publicTerminal(terminal) {
     if (!terminal) return null
     const { relayUrl, ...publicState } = terminal
+    if (terminal.herdr && this.herdrSpaceOrder.has(terminal.herdr.spaceId)) {
+      publicState.herdr = { ...terminal.herdr, spaceOrder: this.herdrSpaceOrder.get(terminal.herdr.spaceId) }
+    }
     return publicState
   }
 
@@ -363,5 +390,6 @@ export class InstanceManager extends EventEmitter {
     this.discovery.stop()
     for (const instance of this.instances.values()) instance.bridge.stop()
     this.instances.clear()
+    this.herdrSpaceOrder.clear()
   }
 }
