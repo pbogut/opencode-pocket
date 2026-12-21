@@ -12,6 +12,7 @@ const app = document.querySelector("#app")
 const DRAFTS_KEY = "opencode-pocket-drafts-v1"
 const AGENT_SORT_KEY = "opencode-pocket-agent-sort-v1"
 const DRAWER_TAB_KEY = "opencode-pocket-drawer-tab-v1"
+const SERVER_PREFERENCES_KEY = "opencode-pocket-servers-v1"
 const MODEL_SELECTIONS_KEY = "opencode-pocket-model-selections-v1"
 const QUICK_MESSAGES_KEY = "opencode-pocket-quick-messages-v1"
 const TERMINAL_ICON = `<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>`
@@ -59,6 +60,7 @@ const state = {
   agentDrawerOpen: false,
   drawerTab: loadDrawerTab() === "sessions" ? "sessions" : "",
   sessionLimits: new Map(),
+  serverPreferences: loadServerPreferences(),
   creatingSession: false,
   switchingSessionId: "",
   changesTimer: null,
@@ -145,6 +147,23 @@ function persistAgentSort() {
 
 function loadDrawerTab() {
   try { return localStorage.getItem(DRAWER_TAB_KEY) } catch { return "" }
+}
+
+function loadServerPreferences() {
+  try {
+    return new Map(Object.entries(JSON.parse(localStorage.getItem(SERVER_PREFERENCES_KEY) || "{}")))
+  } catch {
+    return new Map()
+  }
+}
+
+function saveServerPreference(id, changes) {
+  state.serverPreferences.set(id, { ...state.serverPreferences.get(id), ...changes })
+  try {
+    localStorage.setItem(SERVER_PREFERENCES_KEY, JSON.stringify(Object.fromEntries(state.serverPreferences)))
+  } catch {
+    showToast("Server preferences could not be saved in this browser.")
+  }
 }
 
 function loadModelSelections() {
@@ -969,9 +988,16 @@ function agentPath(instance) {
     || ""
 }
 
-function instanceTitle(instance) {
+function serverAddress(instance) {
+  return instance.address || `Server ${instance.id.slice(0, 6)}`
+}
+
+function instanceTitle(instance, withAddress = false) {
   if (!instance) return "OpenCode"
-  return instance.serviceName || instance.address || `Server ${instance.id.slice(0, 6)}`
+  const name = state.serverPreferences.get(instance.id)?.name || instance.serviceName
+  const address = serverAddress(instance)
+  if (!name) return address
+  return withAddress ? `${name} · ${address}` : name
 }
 
 function agentStatus(instance) {
@@ -1071,7 +1097,9 @@ function renderAgentList(terminals) {
 function renderServerSessions(instances, query) {
   if (!instances.length) return `<div class="empty">No OpenCode servers connected.</div>`
   return instances.map((instance) => {
-    const name = instanceTitle(instance)
+    const name = instanceTitle(instance, true)
+    const title = instanceTitle(instance)
+    const address = serverAddress(instance)
     const { sessions, remaining } = serverSessionPage(state.snapshot.sessions, instance.id, query, state.sessionLimits.get(instance.id))
     if (query.trim() && !sessions.length) return ""
     const cards = sessions.map((session) => {
@@ -1081,13 +1109,27 @@ function renderServerSessions(instances, query) {
     }).join("")
     const disabled = !instance.connected || state.creatingSession || state.switchingSessionId
     return `<section class="server-sessions">
-      <div class="server-heading"><h3>${esc(name)}${instance.connected ? "" : " · offline"}</h3>
+      <div class="server-heading">
+        <h3>${esc(title)}${instance.connected ? "" : " · offline"}${title !== address ? `<small>${esc(address)}</small>` : ""}</h3>
+        <button type="button" class="icon-button" data-rename-server="${esc(instance.id)}" aria-label="Rename ${esc(name)}" title="Rename server">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15Z"/></svg>
+        </button>
         <button type="button" class="icon-button" data-new-session data-instance-id="${esc(instance.id)}" aria-label="New session on ${esc(name)}" title="New session" ${disabled ? "disabled" : ""}>+</button>
       </div>
       <div class="agent-list">${cards || '<div class="sessions-empty">No sessions yet.</div>'}</div>
       ${remaining ? `<button type="button" class="button more-sessions" data-more-sessions="${esc(instance.id)}" data-limit="${sessions.length}">Show more · ${remaining} left</button>` : ""}
     </section>`
   }).join("") || `<div class="empty">No matching sessions.</div>`
+}
+
+function openServerNameEditor(instance) {
+  const dialog = app.querySelector("[data-server-name-dialog]")
+  dialog.dataset.instanceId = instance.id
+  dialog.querySelector("small").textContent = serverAddress(instance)
+  const input = dialog.querySelector("input")
+  input.value = state.serverPreferences.get(instance.id)?.name || ""
+  dialog.showModal()
+  input.select()
 }
 
 function notificationSupport() {
@@ -1406,6 +1448,17 @@ function renderConversationShell(empty = false, offline = false) {
         </div>
       </aside>
     </div>
+    <dialog class="server-dialog" data-server-name-dialog aria-labelledby="rename-title">
+      <form data-rename-form>
+        <h2 id="rename-title">Rename server</h2>
+        <small></small>
+        <label>Server name<input name="serverName" maxlength="48" autocomplete="off" autofocus></label>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-cancel-dialog>Cancel</button>
+          <button class="button primary" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
     <div class="changes-overlay" data-changes-overlay hidden>
       <button type="button" class="changes-backdrop" data-close-changes aria-label="Close session changes"></button>
       <section class="changes-drawer" role="dialog" aria-modal="true" aria-labelledby="changes-title">
@@ -1865,7 +1918,7 @@ function updateSessionsView() {
   const directory = sessionDirectory(instance, tui)
   overlay.querySelector("[data-sessions-summary]").textContent = tui
     ? `${terminalName(instance, tui)} · ${directory}`
-    : instanceTitle(instance)
+    : instanceTitle(instance, true)
   const html = renderSessionDrawer(directory)
   if (state.renderedSessions !== html) {
     content.innerHTML = html
@@ -1939,7 +1992,7 @@ function updateConversation(session) {
   const tui = connectedTui(instance)
   const label = tui ? terminalName(instance, tui) : instanceTitle(instance)
   const meta = app.querySelector("[data-session-meta]")
-  meta.title = [tui && `Terminal: ${label}`, `Server: ${instanceTitle(instance)}`, session.directory || session.id].filter(Boolean).join(" · ")
+  meta.title = [tui && `Terminal: ${label}`, `Server: ${instanceTitle(instance, true)}`, session.directory || session.id].filter(Boolean).join(" · ")
   meta.innerHTML = `${tui ? TERMINAL_ICON : SESSION_ICON}<span class="context-label">${esc(label)}</span><span class="context-directory"><bdi dir="ltr">${esc(session.directory || session.id)}</bdi></span>`
   updateConversationUsage(session)
   const badge = app.querySelector("[data-session-status]")
@@ -2680,6 +2733,7 @@ app.addEventListener("toggle", (event) => {
 }, true)
 
 app.addEventListener("keydown", (event) => {
+  if (event.target.closest("dialog")) return
   if (state.agentDrawerOpen && event.key === "Tab") {
     const controls = [...app.querySelectorAll(".agent-drawer :is(button, input, select):not(:disabled, [tabindex='-1'])")]
       .filter((control) => !control.closest("[hidden]"))
@@ -2836,6 +2890,15 @@ app.addEventListener("click", async (event) => {
     return
   }
 
+  if (target.hasAttribute("data-cancel-dialog")) {
+    target.closest("dialog").close()
+    return
+  }
+  if (target.dataset.renameServer) {
+    const instance = instanceFor(target.dataset.renameServer)
+    if (instance) openServerNameEditor(instance)
+    return
+  }
   if (target.dataset.drawerTab) {
     selectDrawerTab(target.dataset.drawerTab)
     return
@@ -3164,6 +3227,16 @@ app.addEventListener("click", async (event) => {
 })
 
 app.addEventListener("submit", async (event) => {
+  if (event.target.matches("[data-rename-form]")) {
+    event.preventDefault()
+    const dialog = event.target.closest("dialog")
+    const id = dialog.dataset.instanceId
+    dialog.close()
+    saveServerPreference(id, { name: event.target.elements.serverName.value.trim() })
+    render()
+    app.querySelector(`[data-rename-server="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
+    return
+  }
   const quickMessageSettings = event.target.closest("[data-quick-message-settings]")
   if (quickMessageSettings) {
     event.preventDefault()
