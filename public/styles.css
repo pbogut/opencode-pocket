@@ -242,8 +242,15 @@ body.changes-open { overflow: hidden; }
 .session-search:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .agent-drawer-content { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 6px 14px calc(18px + env(safe-area-inset-bottom)); }
 .agent-drawer-content .agent-list { padding: 0; }
-.terminal-group .server-heading { padding: 2px 0; }
-.terminal-group .agent-list { gap: 4px; padding-left: 12px; }
+.terminal-group .server-heading { padding: 2px 0 2px var(--indent); }
+.terminal-group .terminal-group .server-heading { position: static; padding-block: 0; font-weight: 500; }
+.terminal-group .server-toggle .branch-icon { color: var(--muted); width: 15px; height: 15px; transform: none; }
+.project-initial { flex: none; display: grid; place-items: center; width: 19px; height: 19px; border-radius: 5px; font-size: 11px; color: white; }
+.project-name, .project-branch { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.group-name { margin-right: auto; }
+.project-branch { max-width: 46%; color: var(--muted); font-size: 12px; font-weight: 400; }
+.terminal-group .server-count { margin-left: 4px; }
+.terminal-group .agent-list { gap: 4px; padding-left: calc(var(--indent) + 12px); }
 .terminal-group .agent-card { min-height: 46px; gap: 8px; padding: 8px 10px; border-radius: 10px; }
 .terminal-group .agent-title { font-size: 13px; font-weight: 500; }
 .terminal-tab { flex: none; max-width: 32%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 700; color: var(--accent); }

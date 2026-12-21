@@ -76,6 +76,83 @@ test("a space uses the window position reported by any of its terminals", () => 
   assert.deepEqual(terminalSpaces([card("Z"), card("A", 1), card("Z", 0)]).map((g) => g.name), ["Z", "A"])
 })
 
+function spaceCard(spaceId, branch, metadata = {}) {
+  return { tui: { herdr: {
+    spaceId, spaceName: `Pocket · ${branch}`, projectName: "Pocket", projectId: "repo", branch,
+    tabName: "oc-1", ...metadata,
+  } } }
+}
+
+test("one active branch shares the project heading, and shortening is display only", () => {
+  const card = spaceCard("dev", "2026-10-15-opencode2", { color: "#e3814f" })
+  const [space] = terminalSpaces([card])
+  assert.equal(space.name, "Pocket")
+  assert.equal(space.branch, "opencode2")
+  assert.equal(space.color, "#e3814f")
+  assert.equal(space.fullBranch, "2026-10-15-opencode2")
+  assert.equal(card.tui.herdr.branch, space.fullBranch)
+  for (const raw of ["feature/2026-10-15-api", "2026-10-15-", "main--chat", "2026-01-topic"]) {
+    assert.equal(terminalSpaces([spaceCard("a", raw)])[0].branch, raw)
+  }
+})
+
+test("project trees preserve Herdr order, nest only linked children and keep same-name repos separate", () => {
+  const cards = [
+    spaceCard("main", "main", { spaceOrder: 5 }),
+    spaceCard("dev", "2026-10-15-opencode2", { spaceOrder: 0 }),
+    spaceCard("child", "2026-10-15-opencode2--herdr", { spaceOrder: 1, childName: "herdr", parentSpaceId: "dev" }),
+    spaceCard("nested", "2026-10-15-opencode2--herdr--fix", { spaceOrder: 2, childName: "fix", parentSpaceId: "child" }),
+    spaceCard("other", "master", { spaceOrder: 3, projectId: "another" }),
+    spaceCard("similar", "opencode2--another", { spaceOrder: 4 }),
+  ]
+  const [project, other] = terminalSpaces(cards)
+  assert.equal(project.name, "Pocket")
+  assert.equal(project.count, 5)
+  assert.equal(other.count, 1)
+  assert.equal(other.branch, "master")
+  assert.deepEqual(project.children.map((g) => g.name), ["opencode2", "opencode2--another", "main"])
+  const [dev] = project.children
+  assert.equal(dev.count, 3)
+  const [child] = dev.children
+  assert.equal(child.name, "herdr")
+  assert.equal(child.children[0].name, "fix")
+  assert.equal(child.children[0].terminals[0], cards[3])
+  assert.equal(terminalSpaces([cards[2]])[0].branch, "opencode2--herdr")
+})
+
+test("a partial report from another tab cannot split a project or detach its child", () => {
+  const partial = spaceCard("dev", "main", { projectId: undefined, tabName: "oc-2", tabOrder: 0 })
+  const full = spaceCard("dev", "main")
+  const child = spaceCard("child", "main--herdr", { childName: "herdr", parentSpaceId: "dev" })
+  for (const pair of [[partial, full], [full, partial]]) {
+    const groups = terminalSpaces([...pair, child])
+    assert.equal(groups.length, 1)
+    assert.equal(groups[0].count, 3)
+    assert.equal(groups[0].children[0].name, "herdr")
+  }
+})
+
+test("registered children stay nested when the parent has no visible branch", () => {
+  const [parent] = terminalSpaces([
+    spaceCard("dev", "", { spaceName: "Pocket" }),
+    spaceCard("child", "main--herdr", { childName: "herdr", parentSpaceId: "dev" }),
+  ])
+  assert.equal(parent.name, "Pocket")
+  assert.equal(parent.children[0].name, "herdr")
+  assert.equal(parent.count, 2)
+})
+
+test("stale and circular worktree links never hide terminals", () => {
+  const cards = [
+    spaceCard("a", "child-a", { parentSpaceId: "b", childName: "A" }),
+    spaceCard("b", "child-b", { parentSpaceId: "a", childName: "B" }),
+    spaceCard("c", "child-c", { parentSpaceId: "missing", childName: "C" }),
+  ]
+  const [group] = terminalSpaces(cards)
+  assert.equal(group.count, 3)
+  assert.deepEqual(group.children.map((g) => g.name), ["child-a", "child-b", "child-c"])
+})
+
 test("a root URL can only infer a terminal when its entire session family matches one terminal", () => {
   const child = { connected: true, instanceNonce: "a", route: "session", sessionId: "child" }
   const root = { connected: true, instanceNonce: "b", route: "session", sessionId: "root" }

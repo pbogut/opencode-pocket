@@ -146,7 +146,9 @@ Quit and restart OpenCode after installing the plugin. OpenCode 2.0 can hot-relo
 
 The plugin starts a token-authenticated loopback relay through its connected OpenCode client. This lets Pocket use a standalone server without copying its generated password. Only local HTTP OpenCode servers are registered. Browser snapshots never contain relay addresses or credentials.
 
-In Herdr, the plugin matches `HC_TERMINAL_ID` against `herdr-app ls` once a minute. It reports the matching space ID, space and tab names, and their positions. If the window is closed, the plugin uses the terminal's `hc get` labels. Ambiguous labels stay on individual cards. Without a label, the card shows a terminal number.
+In Herdr, the plugin matches `HC_TERMINAL_ID` against `herdr-app ls` once a minute. It reports the matching space ID, space and tab names, and their positions. If the window is closed, the plugin uses the terminal's `hc get` labels and Pocket keeps the last known order. Ambiguous labels stay on individual cards. Without a label, the card shows a terminal number.
+
+If you use the `pbogut-spaces` mod, the plugin also reads its rows and project links from `shared.json` in Herdr's config directory. It uses `git rev-parse --git-common-dir` to identify worktrees of the same repository. The report includes the matching display fields, a repository ID derived from that path, and the parent space ID for linked children. The shared file, Git path and unrelated terminal records stay local. Without the mod, Pocket uses the ordinary Herdr space names.
 
 When synchronization is active:
 
@@ -165,10 +167,12 @@ On screens at least 960 pixels wide, the sidebar stays beside the conversation. 
 
 Tap a tab or swipe across the tab strip. Pocket remembers your choice in this browser. The default is **Terminals** when a terminal is connected, otherwise **Sessions**.
 
-- **Terminals** shows one card per connected OpenCode terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. With Herdr, the default is **Sort by → Herdr**. Each space lists its tabs in window order, with unmatched terminals under **Other terminals**. Tap a space heading to collapse or expand it. Choose **Path**, **Recency**, or **Status** for a flat list. Pocket remembers your sort and collapsed spaces in this browser.
+- **Terminals** shows one card per connected OpenCode terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. With Herdr, the default is **Sort by → Herdr**. Each space lists its tabs in window order, with unmatched terminals under **Other terminals**. Tap a heading to collapse or expand it. Choose **Path**, **Recency**, or **Status** for a flat list. Pocket remembers your sort and collapsed groups in this browser.
 - **Sessions** opens conversations independently of terminal navigation. Tap a server heading to expand or collapse its list. A single server starts expanded. With multiple servers, all start collapsed. Pocket remembers your choices in this browser.
 
-Each heading shows the number of root sessions on that server. Expand it to see the 10 most recent, then use `Show more` for older sessions. Searching by title or directory reveals matches across all servers, including collapsed ones. Clear the search to restore your layout.
+With `pbogut-spaces`, the Terminals tab shows a single branch beside the project name and groups multiple branches under a project heading. Registered child worktrees nest under their parent when both have connected terminals. Pocket drops leading dates like `2026-10-15-` from branch labels. Hover over the heading to see the full branch name.
+
+In the Sessions tab, each heading shows the number of root sessions on that server. Expand it to see the 10 most recent, then use `Show more` for older sessions. Searching by title or directory reveals matches across all servers, including collapsed ones. Clear the search to restore your layout.
 
 Tap the archive icon beside a session or choose **⋮ → Archive session** in a conversation. Check the title and server, then confirm. OpenCode keeps the messages. An open conversation stays open, including when you follow a terminal.
 

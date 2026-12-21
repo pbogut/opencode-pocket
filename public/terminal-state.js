@@ -108,31 +108,88 @@ export function terminalCards(instances, sessions) {
 
 const byName = new Intl.Collator(undefined, { numeric: true })
 
+function worktreeParent(space, byId) {
+  const parent = byId.get(space.herdr.parentSpaceId)
+  if (!parent || !space.herdr.childName) return
+  // Ignore broken cycles in saved mod state so every terminal stays reachable.
+  const seen = new Set([space])
+  for (let node = parent; node; node = byId.get(node.herdr.parentSpaceId)) {
+    if (seen.has(node)) return
+    seen.add(node)
+  }
+  return parent
+}
+
+function projectTree(key, spaces) {
+  const byId = new Map(spaces.map((space) => [space.herdr.spaceId, space]))
+  const roots = []
+  for (const space of spaces) {
+    const parent = worktreeParent(space, byId)
+    if (parent) {
+      space.name = space.herdr.childName
+      parent.children.push(space)
+    } else {
+      roots.push(space)
+    }
+  }
+  const [first] = roots
+  if (roots.length === 1) return first
+  const { name, color } = first
+  for (const root of roots) root.name = root.branch || root.herdr.spaceName
+  return { key, name, color, project: true, terminals: [], children: roots }
+}
+
+function countTerminals(group) {
+  group.count = group.terminals.length
+  for (const child of group.children) group.count += countTerminals(child)
+  return group.count
+}
+
+function terminalSpace(terminals) {
+  terminals.sort((a, b) => {
+    const left = a.tui.herdr
+    const right = b.tui.herdr
+    return (left.tabOrder ?? Infinity) - (right.tabOrder ?? Infinity) || byName.compare(left.tabName, right.tabName)
+  })
+  // Tabs refresh independently; one can still know the project when another
+  // tab's Git lookup failed or it only has core labels.
+  const reports = terminals.map((card) => card.tui.herdr)
+  const herdr = reports.find((r) => r.projectId && r.parentSpaceId)
+    || reports.find((r) => r.projectId)
+    || reports.find((r) => r.branch)
+    || reports.find((r) => r.projectName)
+    || reports[0]
+  return {
+    key: `space:${herdr.spaceId}`, name: herdr.projectName || herdr.spaceName, color: herdr.color, herdr,
+    project: Boolean(herdr.projectName),
+    branch: herdr.branch?.replace(/^\d{4}-\d{2}-\d{2}-(?=.)/, ""), fullBranch: herdr.branch,
+    order: herdr.spaceOrder ?? reports.find((r) => r.spaceOrder !== undefined)?.spaceOrder ?? Infinity,
+    terminals, children: [],
+  }
+}
+
 export function terminalSpaces(terminals) {
   const spaces = new Map()
-  const other = { key: "other", name: "Other terminals", terminals: [] }
+  const other = { key: "other", name: "Other terminals", terminals: [], children: [] }
   for (const card of terminals) {
     const herdr = card.tui.herdr
     if (!herdr) {
       other.terminals.push(card)
       continue
     }
-    const { spaceId, spaceName, spaceOrder } = herdr
-    if (!spaces.has(spaceId)) {
-      spaces.set(spaceId, { key: `space:${spaceId}`, name: spaceName, order: spaceOrder ?? Infinity, terminals: [] })
-    }
-    const group = spaces.get(spaceId)
-    if (group.order === Infinity && spaceOrder !== undefined) group.order = spaceOrder
-    group.terminals.push(card)
+    if (!spaces.has(herdr.spaceId)) spaces.set(herdr.spaceId, [])
+    spaces.get(herdr.spaceId).push(card)
   }
-  const groups = [...spaces.values()].sort((a, b) => a.order - b.order || byName.compare(a.name, b.name))
+  const groups = [...spaces.values()].map(terminalSpace).sort((a, b) => a.order - b.order || byName.compare(a.name, b.name))
+  const projects = new Map()
   for (const group of groups) {
-    group.terminals.sort((a, b) => {
-      const left = a.tui.herdr
-      const right = b.tui.herdr
-      return (left.tabOrder ?? Infinity) - (right.tabOrder ?? Infinity) || byName.compare(left.tabName, right.tabName)
-    })
+    const { projectId } = group.herdr
+    const key = projectId && group.project ? `project:${projectId}` : group.key
+    if (!projects.has(key)) projects.set(key, [])
+    projects.get(key).push(group)
   }
-  if (other.terminals.length) groups.push(other)
-  return groups
+  const roots = [...projects].map(([key, spaces]) => projectTree(key, spaces))
+  if (other.terminals.length) roots.push(other)
+  roots.forEach(countTerminals)
+  return roots
 }

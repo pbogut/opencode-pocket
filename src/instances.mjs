@@ -40,9 +40,14 @@ function invalidPluginReport(field) {
 
 function herdrMetadata(value, previous) {
   if (!value) return
-  const { spaceId, spaceName, tabName } = value
-  if (![spaceId, spaceName, tabName].every((field) => typeof field === "string" && field.trim() && field.length <= 256)) return
-  const herdr = { spaceId: spaceId.trim(), spaceName: spaceName.trim(), tabName: tabName.trim() }
+  const herdr = {}
+  for (const key of ["spaceId", "spaceName", "tabName", "projectName", "branch", "childName", "parentSpaceId"]) {
+    const field = value[key]
+    if (typeof field === "string" && field.trim() && field.length <= 256) herdr[key] = field.trim()
+  }
+  if (!herdr.spaceId || !herdr.spaceName || !herdr.tabName) return
+  if (typeof value.projectId === "string" && /^[a-f0-9]{64}$/.test(value.projectId)) herdr.projectId = value.projectId
+  if (typeof value.color === "string" && /^#[0-9a-f]{6}$/i.test(value.color)) herdr.color = value.color
   for (const key of ["spaceOrder", "tabOrder"]) {
     if (Number.isSafeInteger(value[key]) && value[key] >= 0) herdr[key] = value[key]
   }

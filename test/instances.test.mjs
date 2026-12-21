@@ -143,6 +143,28 @@ test("Herdr changes update the sidebar without changing routes or publishing pri
   } finally { manager.stop() }
 })
 
+test("the browser receives only validated Herdr project and branch fields", async () => {
+  const manager = new InstanceManager({}, { Bridge: FakeBridge })
+  const report = { serverUrl: "http://127.0.0.1:4205", instanceNonce: "tui", route: "home" }
+  const labels = { spaceId: "a", spaceName: "chatrix", tabName: "oc-1" }
+  const project = {
+    projectId: "a".repeat(64), projectName: "chatrix", color: "#e3814f", branch: "2026-10-15-chat--fix",
+    parentSpaceId: "p", childName: "fix",
+  }
+  try {
+    await manager.updateTuiState({ ...report, sequence: 1, herdr: {
+      ...labels, ...project, folder: "/private", worktreeTip: "private",
+    } })
+    assert.deepEqual(manager.snapshot().instances[0].tui.herdr, { ...labels, ...project })
+    const updated = once(manager, "state")
+    await manager.updateTuiState({ ...report, sequence: 2, herdr: {
+      ...labels, projectName: [], branch: "b".repeat(300), childName: "", parentSpaceId: null,
+      projectId: "/private/.git", color: "#ffffff; background:url(untrusted)",
+    } })
+    assert.deepEqual((await updated)[0].instances[0].tui.herdr, labels)
+  } finally { manager.stop() }
+})
+
 test("core labels retain window order only for matching spaces and tabs", async () => {
   const manager = new InstanceManager({}, { Bridge: FakeBridge })
   const report = { serverUrl: "http://127.0.0.1:4203", instanceNonce: "tui", route: "home" }

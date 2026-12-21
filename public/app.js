@@ -1170,20 +1170,27 @@ function renderTerminalCard(card, session, status, tabName) {
   return renderNavigationCard(card, session, status, details, tabName)
 }
 
-function renderTerminalGroup(group, index) {
+function renderTerminalGroup(group, index, depth = 0) {
   const expanded = !state.collapsedGroups.has(group.key)
   const cards = group.terminals.map((card) => {
     const { session, status } = agentStatus(card)
     return renderTerminalCard(card, session, status, card.tui.herdr?.tabName)
   }).join("")
-  return `<section class="terminal-group">
+  const children = group.children.map((child, i) => renderTerminalGroup(child, `${index}-${i}`, depth + 1)).join("")
+  const icon = depth
+    ? `<svg class="branch-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 5-4 9-9 9"/></svg>`
+    : !group.project ? "" : `<span class="project-initial" aria-hidden="true" style="background-color:${esc(group.color || "#22a99a")}">${esc([...group.name][0].toUpperCase())}</span>`
+  const branch = !depth && group.branch ? `<span class="project-branch">${esc(group.branch)}</span>` : ""
+  return `<section class="terminal-group" style="--indent:${Math.min(depth, 3) * 12}px">
     <div class="server-heading">
-      <h3><button type="button" class="server-toggle" data-toggle-group="${esc(group.key)}" aria-expanded="${expanded}" aria-controls="terminal-group-${index}">
+      <h3><button type="button" class="server-toggle" data-toggle-group="${esc(group.key)}" title="${esc(group.fullBranch || group.name)}" aria-expanded="${expanded}" aria-controls="terminal-group-${index}">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
-        <span>${esc(group.name)}</span><span class="server-count">${group.terminals.length}</span>
+        ${icon}<span class="group-name${group.project ? " project-name" : ""}">${esc(group.name)}</span>${branch}<span class="server-count">${group.count}</span>
       </button></h3>
     </div>
-    <div id="terminal-group-${index}" ${expanded ? "" : "hidden"}><div class="agent-list">${cards}</div></div>
+    <div id="terminal-group-${index}" ${expanded ? "" : "hidden"}>
+      ${cards ? `<div class="agent-list">${cards}</div>` : ""}${children}
+    </div>
   </section>`
 }
 
@@ -1192,7 +1199,7 @@ function renderAgentList(terminals) {
   const hasHerdr = terminals.some((card) => card.tui.herdr)
   const mode = normalizeAgentSort(state.agentSort, hasHerdr)
   const sort = renderAgentSort(mode, hasHerdr)
-  if (mode === "herdr") return sort + terminalSpaces(terminals).map(renderTerminalGroup).join("")
+  if (mode === "herdr") return sort + terminalSpaces(terminals).map((group, i) => renderTerminalGroup(group, i)).join("")
   return `${sort}<div class="agent-list">${sortedAgentItems(terminals, mode).map(({ instance, session, statusDetails }) =>
     renderTerminalCard(instance, session, statusDetails)
   ).join("")}</div>`
