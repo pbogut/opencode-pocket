@@ -47,13 +47,14 @@ try {
 
   const assets = [
     "/", "/index.html", "/styles.css", "/app.js", "/agent-sort.js", "/event-stream.js", "/model-state.js",
-    "/dictation-worklet.js", "/hex-dictation.js",
+    "/dictation-worklet.js", "/hex-dictation.js", "/markdown.js", "/markdown-it.mjs",
     "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/terminal-state.js", "/sw.js",
     "/manifest.webmanifest", "/icon.svg",
   ]
   for (const path of assets) {
     const response = await fetch(`http://127.0.0.1:${port}${path}`)
     assert.equal(response.status, 200, `${path} was not embedded`)
+    if (/\.m?js$/.test(path)) assert.match(response.headers.get("content-type"), /^text\/javascript/)
     assert.ok((await response.arrayBuffer()).byteLength > 0, `${path} was empty`)
   }
 

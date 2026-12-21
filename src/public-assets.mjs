@@ -1,3 +1,4 @@
+import markdownIt from "markdown-it/browser" with { type: "file" }
 import agentSort from "../public/agent-sort.js" with { type: "file" }
 import app from "../public/app.js" with { type: "file" }
 import dictationWorklet from "../public/dictation-worklet.js" with { type: "file" }
@@ -7,6 +8,7 @@ import hexDictation from "../public/hex-dictation.js" with { type: "file" }
 import icon from "../public/icon.svg" with { type: "file" }
 import index from "../public/index.html" with { type: "file" }
 import manifest from "../public/manifest.webmanifest" with { type: "file" }
+import markdown from "../public/markdown.js" with { type: "file" }
 import modelState from "../public/model-state.js" with { type: "file" }
 import notificationState from "../public/notification-state.js" with { type: "file" }
 import permissionState from "../public/permission-state.js" with { type: "file" }
@@ -25,6 +27,8 @@ export const publicAssets = new Map([
   ["icon.svg", icon],
   ["index.html", index],
   ["manifest.webmanifest", manifest],
+  ["markdown-it.mjs", markdownIt],
+  ["markdown.js", markdown],
   ["model-state.js", modelState],
   ["notification-state.js", notificationState],
   ["permission-state.js", permissionState],

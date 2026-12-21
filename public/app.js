@@ -1,6 +1,7 @@
 import { completionId, completionTag, isVisibleSession } from "./notification-state.js"
 import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
 import { applyMessagePatch, applyStatePatch, createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
+import { renderMarkdown } from "./markdown.js"
 import { composerModel, conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "./model-state.js"
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
@@ -832,6 +833,22 @@ function renderChangesDrawer() {
   return `<div class="change-turns">${[...state.changes].reverse().map(renderChangeTurn).join("")}</div>`
 }
 
+// Keep a reader's place in wide tables and code when more text arrives.
+function replaceMessageHtml(container, html) {
+  const blocks = ".table-scroll, pre"
+  const offsets = new Map()
+  const parts = container.matches(".markdown") ? [container] : container.querySelectorAll(".markdown")
+  for (const part of parts) {
+    const positions = Array.from(part.querySelectorAll(blocks), (block) => block.scrollLeft)
+    if (positions.some(Boolean)) offsets.set(part.dataset.textPart, positions)
+  }
+  container.innerHTML = html
+  for (const [id, positions] of offsets) {
+    const part = container.matches(".markdown") ? container : container.querySelector(`[data-text-part="${CSS.escape(id)}"]`)
+    part?.querySelectorAll(blocks).forEach((block, i) => { if (positions[i]) block.scrollLeft = positions[i] })
+  }
+}
+
 // A token burst shouldn't rebuild earlier messages, images and expanded tools.
 function appendMessageText(patch) {
   if (patch.order || !patch.changes?.every((row) => row.append && !row.info && !row.parts && row.length === undefined)) return false
@@ -843,7 +860,8 @@ function appendMessageText(patch) {
       if (!part.id) return false
       const node = app.querySelector(`[data-text-part="${CSS.escape(part.id)}"]`)
       if (!node) return false
-      node.append(text)
+      if (node.matches(".markdown")) replaceMessageHtml(node, renderMarkdown(part))
+      else node.append(text)
       state.renderedMessages = ""
     }
   }
@@ -854,7 +872,13 @@ function appendMessageText(patch) {
 function renderMessageParts(message) {
   const parts = visibleMessageParts(message)
   return parts.map((part, index) => {
-    if (part?.type === "text" && typeof part.text === "string") return `<div class="message-text" data-text-part="${esc(part.id)}">${esc(part.text)}</div>`
+    if (part?.type === "text" && typeof part.text === "string") {
+      // Only assistant content has part IDs. Notices and errors share the assistant role.
+      if (message.info.role === "assistant" && part.id) {
+        return `<div class="message-text markdown" data-text-part="${esc(part.id)}">${renderMarkdown(part)}</div>`
+      }
+      return `<div class="message-text" data-text-part="${esc(part.id)}">${esc(part.text)}</div>`
+    }
     if (part?.type === "reasoning") return renderReasoning(message, part, index)
     if (part?.type === "tool") return renderTool(message, part, index)
     if (part?.type === "patch") return renderPatchPart(message, part, index)
@@ -2139,7 +2163,7 @@ function updateConversation(session) {
 
   const messages = renderMessages()
   if (state.renderedMessages !== messages) {
-    app.querySelector("[data-messages]").innerHTML = messages
+    replaceMessageHtml(app.querySelector("[data-messages]"), messages)
     state.renderedMessages = messages
     if (state.followMessages) scrollToLatest()
   }

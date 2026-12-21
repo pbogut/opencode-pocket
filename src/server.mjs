@@ -171,6 +171,7 @@ function mime(path) {
   return {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
     ".webmanifest": "application/manifest+json; charset=utf-8",
@@ -182,7 +183,7 @@ function mime(path) {
 async function serveStatic(req, res, pathname) {
   const relative = pathname === "/" ? "index.html" : pathname.slice(1)
   const safe = normalize(relative).replace(/^(\.\.(\/|\\|$))+/, "")
-  let file = standalone ? publicAssets.get(safe) : join(publicDir, safe)
+  let file = publicAssets.get(safe) ?? (standalone ? undefined : join(publicDir, safe))
   if (!file) return false
   try {
     const info = await stat(file)
