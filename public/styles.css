@@ -236,6 +236,14 @@ body.changes-open { overflow: hidden; }
   .server-toggle { gap: 4px; }
 }
 body.agent-drawer-open { overflow: hidden; }
+.desktop .agent-swipe-edge, .desktop .agent-drawer-backdrop { display: none; }
+.sidebar-open { --sidebar-width: clamp(350px, 30vw, 380px); padding-left: var(--sidebar-width); }
+.sidebar-open .agent-drawer-overlay { right: auto; width: var(--sidebar-width); z-index: 25; }
+.sidebar-open .agent-drawer { width: 100%; animation: none; box-shadow: none; }
+.sidebar-open .agent-drawer-header [data-close-agents] { font-size: 24px; line-height: 1; padding: 8px; }
+.sidebar-open .agent-drawer-button, .sidebar-open .no-session [data-open-agents] { display: none; }
+.sidebar-open .composer-wrap { left: var(--sidebar-width); }
+.sidebar-open .toast { left: calc(50% + var(--sidebar-width) / 2); }
 .server-dialog { width: min(100%, 520px); max-width: 100%; max-height: 90dvh; margin: auto auto 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); border: 1px solid var(--line); border-bottom: 0; border-radius: 22px 22px 0 0; color: var(--text); background: var(--bg); overscroll-behavior: contain; }
 .server-dialog::backdrop { background: rgb(0 0 0 / .7); }
 .server-dialog form, .server-dialog fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0; padding: 0; min-width: 0; border: 0; }

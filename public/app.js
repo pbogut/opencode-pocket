@@ -8,10 +8,12 @@ import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js
 import { connectedTerminal, isListedSession, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
+const desktop = window.matchMedia("(min-width: 960px)")
 
 const DRAFTS_KEY = "opencode-pocket-drafts-v1"
 const AGENT_SORT_KEY = "opencode-pocket-agent-sort-v1"
 const DRAWER_TAB_KEY = "opencode-pocket-drawer-tab-v1"
+const SIDEBAR_COLLAPSED_KEY = "opencode-pocket-sidebar-collapsed-v1"
 const SERVER_PREFERENCES_KEY = "opencode-pocket-servers-v1"
 const MODEL_SELECTIONS_KEY = "opencode-pocket-model-selections-v1"
 const QUICK_MESSAGES_KEY = "opencode-pocket-quick-messages-v1"
@@ -58,6 +60,7 @@ const state = {
   sessionsOpen: false,
   conversationActionsOpen: false,
   agentDrawerOpen: false,
+  sidebarCollapsed: loadSidebarCollapsed(),
   drawerTab: loadDrawerTab() === "sessions" ? "sessions" : "",
   sessionPages: new Map(),
   searchPages: new Map(),
@@ -148,6 +151,10 @@ function persistAgentSort() {
 
 function loadDrawerTab() {
   try { return localStorage.getItem(DRAWER_TAB_KEY) } catch { return "" }
+}
+
+function loadSidebarCollapsed() {
+  try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true" } catch { return false }
 }
 
 function loadServerPreferences() {
@@ -1417,10 +1424,9 @@ function closeSettings() {
   render()
 }
 
-function renderConversationShell(empty = false, offline = false) {
-  const draft = empty ? "" : state.messageDrafts.get(conversationKey()) || ""
-  return `<div class="shell conversation${empty ? " empty-conversation" : ""}">
-    <header class="topbar conversation-topbar">
+function renderConversationHeader(empty, offline) {
+  const missing = empty && !offline && state.routeSessionId
+  return `<header class="topbar conversation-topbar">
       <div class="topbar-row">
         <button class="icon-button agent-drawer-button${offline ? " offline-disabled" : ""}" data-open-agents aria-label="Open terminals and sessions" title="Terminals and sessions" ${offline ? 'aria-disabled="true"' : ""}>☰</button>
         <h1 class="session-title" data-session-title>${empty ? "OpenCode Pocket" : ""}</h1>
@@ -1445,13 +1451,18 @@ function renderConversationShell(empty = false, offline = false) {
     </header>
     <div data-messages>${empty ? `<div class="no-session">
       <img src="/icon.svg" alt="" width="88" height="88">
-      <strong>${offline ? "Server is currently offline" : "Choose a terminal or session"}</strong>
+      <strong>${offline ? "Server is currently offline" : missing ? "Session not found." : "Choose a terminal or session"}</strong>
       ${offline
         ? `<button type="button" class="select-instance-button" data-retry-server ${state.retryingServer ? "disabled" : ""}><span aria-hidden="true">↻</span>${state.retryingServer ? "Checking…" : "Retry"}</button>`
+        : missing
+        ? `<button type="button" class="select-instance-button" data-back><span aria-hidden="true">←</span>Back</button>`
         : `<button type="button" class="select-instance-button" data-open-agents><span aria-hidden="true">☰</span>Browse</button>`}
     </div>` : ""}</div>
-    <div class="agent-swipe-edge" data-agent-swipe-edge aria-hidden="true" ${offline ? "hidden" : ""}></div>
-    <div class="agent-drawer-overlay" data-agent-drawer-overlay hidden>
+    <div class="agent-swipe-edge" data-agent-swipe-edge aria-hidden="true" ${offline ? "hidden" : ""}></div>`
+}
+
+function renderAgentDrawer() {
+  return `<div class="agent-drawer-overlay" data-agent-drawer-overlay hidden>
       <button type="button" class="agent-drawer-backdrop" data-close-agents aria-label="Close sidebar" tabindex="-1"></button>
       <aside class="agent-drawer" role="dialog" aria-modal="true" aria-labelledby="agent-drawer-title">
         <header class="agent-drawer-header">
@@ -1471,7 +1482,13 @@ function renderConversationShell(empty = false, offline = false) {
           <div class="agent-drawer-content" data-agent-drawer-content></div>
         </div>
       </aside>
-    </div>
+    </div>`
+}
+
+function renderConversationShell(empty = false, offline = false) {
+  const draft = empty ? "" : state.messageDrafts.get(conversationKey()) || ""
+  return `<div class="shell conversation${empty ? " empty-conversation" : ""}">
+    ${renderConversationHeader(empty, offline)}
     <dialog class="server-dialog" data-server-name-dialog aria-labelledby="rename-title">
       <form data-rename-form>
         <h2 id="rename-title">Rename server</h2>
@@ -1849,19 +1866,51 @@ function setChangesOpen(open) {
   updateChangesView()
 }
 
+function resetSessionBrowser() {
+  state.sessionPages.clear()
+  state.searchPages.clear()
+  app.querySelector("[data-session-search]").value = ""
+  app.querySelector("[data-agent-drawer-content]").scrollTop = 0
+}
+
+function updateSidebarWidth() {
+  updateAgentNavigation()
+  if (!state.routeSessionId) return
+  resizeComposerTextarea()
+  if (state.followMessages) scrollToLatest()
+  else updateScrollToLatestButton()
+}
+
+function syncSidebarLayout() {
+  if (agentSwipe) finishAgentSwipe(state.agentDrawerOpen)
+  state.agentDrawerOpen = false
+  document.body.classList.remove("agent-drawer-open")
+  app.classList.toggle("desktop", desktop.matches)
+  const drawer = app.querySelector(".agent-drawer")
+  drawer.setAttribute("role", desktop.matches ? "navigation" : "dialog")
+  if (desktop.matches) drawer.removeAttribute("aria-modal")
+  else drawer.setAttribute("aria-modal", "true")
+  const close = drawer.querySelector("[data-close-agents]")
+  close.textContent = desktop.matches ? "‹" : "×"
+  close.title = desktop.matches ? "Collapse sidebar" : "Close sidebar"
+  close.setAttribute("aria-label", close.title)
+  updateSidebarWidth()
+}
+
 function setAgentDrawerOpen(open) {
   if (open && state.conversationActionsOpen) setConversationActionsOpen(false)
   if (open && state.changesOpen) setChangesOpen(false)
   if (open && state.sessionsOpen) setSessionsOpen(false)
-  state.agentDrawerOpen = open
-  document.body.classList.toggle("agent-drawer-open", open)
-  if (!open) {
-    state.sessionPages.clear()
-    state.searchPages.clear()
-    const search = app.querySelector("[data-session-search]")
-    if (search) search.value = ""
+  if (desktop.matches) {
+    state.sidebarCollapsed = !open
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(!open)) } catch {}
+    updateSidebarWidth()
+  } else {
+    state.agentDrawerOpen = open
+    document.body.classList.toggle("agent-drawer-open", open)
+    if (!open) resetSessionBrowser()
+    updateAgentNavigation()
   }
-  updateAgentNavigation()
   if (open) app.querySelector('[data-drawer-tab][aria-selected="true"]')?.focus({ preventScroll: true })
   else app.querySelector(".agent-drawer-button")?.focus({ preventScroll: true })
 }
@@ -1878,10 +1927,12 @@ function updateAgentNavigation() {
   const radar = app.querySelector("[data-agent-radar]")
   const overlay = app.querySelector("[data-agent-drawer-overlay]")
   const content = app.querySelector("[data-agent-drawer-content]")
-  if (!radar || !overlay || !content) return
+  const pinned = desktop.matches && !state.sidebarCollapsed && !state.serverOffline
+  app.classList.toggle("sidebar-open", pinned)
+  overlay.hidden = !pinned && !state.agentDrawerOpen && !agentSwipe?.active
+  if (!radar || state.serverOffline) return
   const instances = state.snapshot.instances || []
   const cards = terminalCards(instances, state.sessionsById)
-  overlay.hidden = !state.agentDrawerOpen && !agentSwipe?.active
   const radarHtml = renderAgentSummary(cards)
   if (radar.innerHTML !== radarHtml) radar.innerHTML = radarHtml
   if (overlay.hidden) return
@@ -2017,8 +2068,10 @@ function updateNotificationSettingsView() {
   if (!slot) return
   const html = renderNotificationSettings()
   if (state.renderedNotifications === html) return
+  const closeFocused = document.activeElement?.matches(".notification-header [data-close-notifications]")
   slot.innerHTML = html
   state.renderedNotifications = html
+  if (closeFocused) slot.querySelector(".notification-header [data-close-notifications]")?.focus({ preventScroll: true })
 }
 
 function setStopConfirmation(value, restoreFocus = false) {
@@ -2106,21 +2159,22 @@ function render() {
     document.body.classList.remove("changes-open", "sessions-open", "agent-drawer-open", "model-open", "quick-messages-open")
     const key = `server-offline:${state.retryingServer}`
     if (state.viewKey !== key) {
-      app.innerHTML = renderConversationShell(true, true)
+      view.innerHTML = renderConversationShell(true, true)
       state.viewKey = key
-      state.renderedAgentNavigation = ""
       state.renderedNotifications = ""
       state.renderedQuickMessages = ""
     }
+    updateAgentNavigation()
     return
   }
 
-  if (!state.routeSessionId) {
+  const session = sessionFor(state.routeInstanceId, state.routeSessionId)
+  if (!session) {
     document.body.classList.remove("changes-open", "sessions-open")
-    if (state.viewKey !== "conversation-empty") {
-      app.innerHTML = renderConversationShell(true)
-      state.viewKey = "conversation-empty"
-      state.renderedAgentNavigation = ""
+    const key = state.routeSessionId ? scopedKey("missing", state.routeInstanceId, state.routeSessionId) : "conversation-empty"
+    if (state.viewKey !== key) {
+      view.innerHTML = renderConversationShell(true)
+      state.viewKey = key
       state.renderedNotifications = ""
       state.renderedQuickMessages = ""
     }
@@ -2128,26 +2182,15 @@ function render() {
     return
   }
 
-  const session = sessionFor(state.routeInstanceId, state.routeSessionId)
-  if (!session) {
-    const key = scopedKey("missing", state.routeInstanceId, state.routeSessionId)
-    if (state.viewKey !== key) {
-      app.innerHTML = `<div class="shell"><header class="topbar"><button class="icon-button" data-back>←</button><h1>Session</h1></header><div class="empty">Session not found.</div></div>`
-      state.viewKey = key
-    }
-    return
-  }
-
   const key = scopedKey("conversation", state.routeInstanceId, state.routeSessionId)
   if (state.viewKey !== key) {
-    app.innerHTML = renderConversationShell()
+    view.innerHTML = renderConversationShell()
     state.viewKey = key
     state.renderedMessages = ""
     state.renderedAttention = ""
     state.renderedAgents = ""
     state.renderedChanges = ""
     state.renderedSessions = ""
-    state.renderedAgentNavigation = ""
     state.renderedNotifications = ""
     state.renderedQuickMessages = ""
     state.attentionRequest = ""
@@ -2532,6 +2575,7 @@ app.addEventListener("pointerdown", (event) => {
     agentSwipe = { mode: "tabs", tabs, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY }
     return
   }
+  if (desktop.matches) return
   const mode = state.agentDrawerOpen && overlay ? "close" : "open"
   if (mode === "open" && (!edge || !state.routeSessionId || state.agentDrawerOpen || state.changesOpen || state.sessionsOpen)) return
   if (mode === "close" && !overlay) return
@@ -2635,6 +2679,7 @@ function openArchiveDialog(button) {
   const dialog = app.querySelector("[data-archive-dialog]")
   dialog.dataset.instanceId = instanceId
   dialog.dataset.sessionId = sessionId
+  dialog.dataset.sidebar = String(Boolean(button.closest(".agent-drawer")))
   dialog.querySelector("#archive-session").textContent = titleFor(session)
   dialog.querySelector("#archive-server").textContent = [instanceTitle(instance, true), session.directory].filter(Boolean).join(" · ")
   dialog.querySelector('[role="alert"]').textContent = ""
@@ -2656,9 +2701,9 @@ async function archiveSession(form) {
     if (sessionFor(instanceId, sessionId)?.time?.archived == null) await loadSnapshot("/api/state")
     if (!dialog.isConnected) return
     dialog.close()
-    if (state.agentDrawerOpen) {
-      const heading = app.querySelector(`[data-toggle-server="${CSS.escape(instanceId)}"]`)
-      ;(heading || app.querySelector("[data-session-search]")).focus({ preventScroll: true })
+    if (dialog.dataset.sidebar === "true") {
+      const focus = app.querySelector(`[data-toggle-server="${CSS.escape(instanceId)}"]`) || app.querySelector("[data-session-search]")
+      focus.focus({ preventScroll: true })
     }
     showToast("Session archived")
   } catch (error) {
@@ -3106,7 +3151,7 @@ app.addEventListener("click", async (event) => {
   if (target.dataset.openSession) {
     const instanceId = target.dataset.instanceId
     const sessionId = target.dataset.openSession
-    setAgentDrawerOpen(false)
+    if (state.agentDrawerOpen) setAgentDrawerOpen(false)
     openSessionCard(instanceId, sessionId, target.dataset.terminalId)
     return
   }
@@ -3526,9 +3571,8 @@ window.addEventListener("hashchange", () => {
   state.changesOpen = false
   state.sessionsOpen = false
   state.conversationActionsOpen = false
+  if (state.agentDrawerOpen) resetSessionBrowser()
   state.agentDrawerOpen = false
-  state.sessionPages.clear()
-  state.searchPages.clear()
   state.diffs.clear()
   state.diffErrors.clear()
   state.loadingDiffs.clear()
@@ -3641,8 +3685,13 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", suspendEventStream)
 window.addEventListener("pageshow", resumeEventStream)
 
+// Keep the sidebar's search and scroll position when the conversation changes.
+app.innerHTML = `${renderAgentDrawer()}<div data-view></div>`
+const view = app.querySelector("[data-view]")
+desktop.addEventListener("change", syncSidebarLayout)
+syncSidebarLayout()
 resumeEventStream()
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {})
 render()
-if (!initialRoute.sessionId) setAgentDrawerOpen(true)
+if (!desktop.matches && !initialRoute.sessionId) setAgentDrawerOpen(true)

@@ -160,7 +160,9 @@ When synchronization is active:
 
 ## Using Pocket
 
-Pocket opens the sidebar on startup when no conversation is selected. Tap a tab or swipe across the tab strip. Pocket remembers your choice in this browser. The default is **Terminals** when a terminal is connected, otherwise **Sessions**.
+On screens at least 960 pixels wide, the sidebar stays beside the conversation. Click `‹` to collapse it and `☰` to bring it back. Pocket remembers this choice in your browser. On narrower screens, tap `☰` or swipe from the left edge of a conversation to open the drawer. It opens automatically on startup when no conversation is selected.
+
+Tap a tab or swipe across the tab strip. Pocket remembers your choice in this browser. The default is **Terminals** when a terminal is connected, otherwise **Sessions**.
 
 - **Terminals** shows one card per connected terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. Sort by path, recency, or status.
 - **Sessions** opens conversations independently of terminal navigation. Tap a server heading to expand or collapse its list. A single server starts expanded. With multiple servers, all start collapsed. Pocket remembers your choices in this browser.
