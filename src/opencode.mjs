@@ -45,7 +45,7 @@ export function normalizeEvent(event) {
     type: "session.status", sessionId: sid, status: { type: "idle" },
     failed: type !== "session.execution.succeeded", raw: event,
   }
-  if (["session.renamed", "session.moved", "session.agent.selected", "session.model.selected", "session.usage.updated"].includes(type)) return {
+  if (["session.renamed", "session.moved", "session.archived", "session.unarchived", "session.agent.selected", "session.model.selected", "session.usage.updated"].includes(type)) return {
     type: "session.updated", sessionId: sid, data, raw: event,
   }
   if (sid && type.startsWith("session.") && !["session.created", "session.deleted"].includes(type)) return {
@@ -305,6 +305,9 @@ export class OpenCodeBridge extends EventEmitter {
       if (current && event.data) {
         const { agent, model, title, cost, tokens, location } = event.data
         const updates = Object.fromEntries(Object.entries({ agent, model, title, cost, tokens, location }).filter(([, value]) => value !== undefined))
+        if (raw.type === "session.archived" || raw.type === "session.unarchived") {
+          updates.time = { ...current.time, archived: raw.type === "session.archived" ? raw.created ?? this.lastEventAt : undefined }
+        }
         this.sessions.set(event.sessionId, sessionInfo({ ...current, ...updates }))
         stateChanged = true
       }

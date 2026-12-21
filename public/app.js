@@ -5,7 +5,7 @@ import { composerModel, conversationUsage, isStaleObservation, latestModels, rec
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
-import { connectedTerminal, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId } from "./terminal-state.js"
+import { connectedTerminal, isListedSession, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
 
@@ -365,6 +365,8 @@ function applySnapshot(snapshot, incremental = false) {
   if (!navigated) {
     syncConversation()
     render()
+    const form = app.querySelector("[data-create-dialog][open] form")
+    if (form && !form.dataset.terminalId) updateDirectoryChoices(form, false)
   }
   return navigated
 }
@@ -1869,7 +1871,7 @@ function updateAgentNavigation() {
   const sessions = tab === "sessions"
   const counts = {
     terminals: terminals.length,
-    sessions: state.snapshot.sessions.filter((session) => !session.parentID && !session.parentId).length,
+    sessions: state.snapshot.sessions.filter(isListedSession).length,
   }
   for (const button of overlay.querySelectorAll("[data-drawer-tab]")) {
     const selected = button.dataset.drawerTab === tab
@@ -2629,19 +2631,23 @@ function openNewSession(serverId) {
   dialog.showModal()
 }
 
-function updateDirectoryChoices(form) {
+function updateDirectoryChoices(form, reset = true) {
   const instance = instanceFor(form.elements.server.value)
   const current = sessionFor(state.routeInstanceId, state.routeSessionId)
   const preferred = sessionDirectory(instance, connectedTui(instance)) || state.serverPreferences.get(instance?.id)?.directory
   const { directory, choices } = instance
     ? newSessionDirectories(instance, state.snapshot.sessions, current, preferred)
     : { directory: "", choices: [] }
-  form.elements.directory.value = directory
-  form.querySelector('[role="alert"]').textContent = ""
-  form.querySelector("[data-directory-choices]").innerHTML = choices.length
+  if (reset) {
+    form.elements.directory.value = directory
+    form.querySelector('[role="alert"]').textContent = ""
+  }
+  const list = form.querySelector("[data-directory-choices]")
+  const html = choices.length
     ? `<h3>Recent directories</h3>${choices.map((path) =>
       `<button type="button" data-directory="${esc(path)}">${esc(path)}</button>`).join("")}`
     : ""
+  if (list.innerHTML !== html) list.innerHTML = html
 }
 
 async function createAndOpenSession(form) {

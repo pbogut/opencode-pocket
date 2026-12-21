@@ -86,6 +86,24 @@ test("slow refreshes do not undo live status transitions or resurrect answered p
   assert.equal(bridge.permissions.has("per_1"), false)
 })
 
+test("archive and restore events update the session immediately and supersede stale metadata", async () => {
+  const bridge = new OpenCodeBridge({})
+  const session = { id: "ses_1", time: { created: 1, updated: 2 } }
+  bridge.sessions.set(session.id, session)
+  const states = []
+  bridge.on("state", (state) => states.push(state.sessions[0].time.archived))
+  let resolve
+  bridge.request = () => new Promise((done) => { resolve = done })
+  bridge.handleEvent({ type: "session.archived", created: 3, data: { sessionID: session.id } })
+  assert.deepEqual(bridge.sessions.get(session.id).time, { created: 1, updated: 2, archived: 3 })
+  bridge.handleEvent({ type: "session.unarchived", created: 4, data: { sessionID: session.id } })
+  assert.deepEqual(states, [3, undefined])
+  bridge.request = async () => ({ data: session })
+  resolve({ data: { ...session, time: { archived: 3 } } })
+  await bridge.refreshSession(session.id)
+  assert.deepEqual(states, [3, undefined, undefined])
+})
+
 test("a session deleted during its metadata read cannot reappear", async () => {
   const bridge = new OpenCodeBridge({})
   let resolve

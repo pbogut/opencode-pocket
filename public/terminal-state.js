@@ -41,10 +41,14 @@ export function terminalRootId(terminal, sessions, instanceId) {
   return ""
 }
 
+export function isListedSession(session) {
+  return !session.parentID && !session.parentId && session.time?.archived == null
+}
+
 function rootSessions(sessions, instanceId, directory) {
   if (directory === "") return []
   return sessions
-    .filter((session) => session.instanceId === instanceId && !session.parentID && !session.parentId)
+    .filter((session) => session.instanceId === instanceId && isListedSession(session))
     .filter((session) => directory === undefined || session.directory === directory)
 }
 
@@ -57,7 +61,7 @@ export function recentRootSessions(sessions, instanceId, directory) {
 }
 
 export function newSessionDirectories(instance, sessions, current, preferred) {
-  const here = current?.instanceId === instance.id ? current.directory : ""
+  const here = current?.instanceId === instance.id && isListedSession(current) ? current.directory : ""
   const fallback = instance.path?.directory || ""
   const recent = new Set()
   for (const session of rootSessions(sessions, instance.id).sort(newestFirst)) {

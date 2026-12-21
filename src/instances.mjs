@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { OpenCodeDiscovery } from "./discovery.mjs"
 import { OpenCodeBridge } from "./opencode.mjs"
-import { terminalRootId } from "../public/terminal-state.js"
+import { isListedSession, terminalRootId } from "../public/terminal-state.js"
 
 const SERVICE_OFFLINE_TIMEOUT_MS = 30_000
 
@@ -18,7 +18,7 @@ function serverAddress(url) {
 export function activeSessionId(sessions, tui) {
   if (tui?.connected) return terminalRootId(tui, sessions)
   const topLevel = (Array.isArray(sessions) ? sessions : [])
-    .filter((session) => session?.id && !session.parentID && !session.parentId)
+    .filter((session) => session?.id && isListedSession(session))
     .sort((a, b) => (b?.time?.updated || b?.time?.created || 0) - (a?.time?.updated || a?.time?.created || 0))
   return topLevel[0]?.id || ""
 }
@@ -336,7 +336,7 @@ export class InstanceManager extends EventEmitter {
         tui: this.publicTerminal(instance.tui),
         terminals: [...instance.terminals.values()].map((terminal) => this.publicTerminal(terminal)),
         activeSessionId: activeSessionId(snapshot.sessions, instance.tui),
-        sessionCount: snapshot.sessions.length,
+        sessionCount: snapshot.sessions.filter(isListedSession).length,
       })
       sessions.push(...snapshot.sessions.map((session) => ({ ...session, instanceId: instance.id })))
       questions.push(...snapshot.questions.map((question) => ({ ...question, instanceId: instance.id })))

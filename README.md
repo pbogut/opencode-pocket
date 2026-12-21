@@ -167,6 +167,8 @@ Pocket opens the sidebar on startup when no conversation is selected. Tap a tab 
 
 Each heading shows the number of root sessions on that server. Expand it to see the 10 most recent, then use `Show more` for older sessions. Searching by title or directory reveals matches across all servers, including collapsed ones. Clear the search to restore your layout.
 
+Pocket excludes archived sessions from the counts, search results and **Recent sessions**. If a terminal still has an archived session open, you can keep following it.
+
 The heading for each server shows its address and stays visible as you scroll. Tap the pencil to give a server a name such as `Coding` or `Chat`. Clear the name and save to return to the address. When several servers are connected, each terminal card also shows its server.
 
 Tap `+` beside a server to open **New session**. Check the server and working directory, then tap **Create session**. You can switch servers, pick a recent directory or enter an absolute path on that server. This leaves terminal navigation alone. To open the new session in a specific terminal, select the terminal and use **Recent sessions → New session**. That opens the same sheet with the server and directory fixed to that terminal.

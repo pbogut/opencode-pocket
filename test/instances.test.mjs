@@ -34,6 +34,7 @@ test("active session prefers the TUI route and ignores subagent sessions", () =>
     { id: "ses_old", time: { updated: 10 } },
     { id: "ses_child", parentID: "ses_old", time: { updated: 30 } },
     { id: "ses_new", time: { updated: 20 } },
+    { id: "ses_archived", time: { updated: 40, archived: 41 } },
   ]
 
   assert.equal(activeSessionId(sessions, { connected: true, route: "session", sessionId: "ses_old" }), "ses_old")
@@ -41,6 +42,7 @@ test("active session prefers the TUI route and ignores subagent sessions", () =>
   assert.equal(activeSessionId(sessions, { connected: true, route: "home" }), "")
   assert.equal(activeSessionId(sessions, { connected: true, route: "session", sessionId: "missing" }), "")
   assert.equal(activeSessionId(sessions, { connected: false, route: "home" }), "ses_new")
+  assert.equal(activeSessionId(sessions, { connected: true, route: "session", sessionId: "ses_archived" }), "ses_archived")
   assert.equal(activeSessionId([{ id: "ses_child", parentId: "ses_parent" }], null), "")
 })
 

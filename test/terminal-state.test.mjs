@@ -93,6 +93,18 @@ test("the session drawer filters by instance and exact terminal directory before
   assert.equal(recentRootSessions(sessions, "shared").length, 10)
 })
 
+test("archived roots stay out of session lists, counts, search and recent directories", () => {
+  const archived = { instanceId: "one", id: "same", directory: "/old", time: { archived: 12, updated: 11 } }
+  const visible = { instanceId: "one", id: "visible", directory: "/work", time: { updated: 1 } }
+  const sessions = [archived, visible, { ...archived, instanceId: "two", time: { created: 1 } }]
+  assert.deepEqual(serverSessionPage(sessions, "one", "", { limit: 1 }), { expanded: true, count: 1, sessions: [visible] })
+  assert.equal(serverSessionPage(sessions, "one", "/old").count, 0)
+  assert.equal(serverSessionPage(sessions, "two", "/old").count, 1)
+  assert.deepEqual(recentRootSessions(sessions, "one"), [visible])
+  assert.deepEqual(recentRootSessions(sessions, "one", "/old"), [])
+  assert.deepEqual(newSessionDirectories({ id: "one" }, sessions, archived), { directory: "", choices: ["/work"] })
+})
+
 test("the Sessions tab searches the whole server before limiting recent results", () => {
   const chat = { instanceId: "shared", directory: "/Personal", id: "same", title: "General chat", time: { created: 1 } }
   const sessions = [
