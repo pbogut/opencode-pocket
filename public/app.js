@@ -306,6 +306,11 @@ function titleFor(session) {
   return session?.title || session?.slug || session?.id?.slice(0, 12) || "Session"
 }
 
+function sessionSubtitle(session, directory, archived = false) {
+  const time = archived ? `Archived ${prettyTime(session.time.archived)}` : prettyTime(session?.time?.updated || session?.time?.created)
+  return [time, directory].filter(Boolean).join(" · ")
+}
+
 function statusFor(session) {
   if (session.attention || pendingQuestion(session.instanceId, session.id) || pendingPermission(session.instanceId, session.id)) {
     return { label: "blocked", className: "attention" }
@@ -1165,7 +1170,7 @@ function renderNavigationCard(instance, session, status, details, tabName = "") 
 }
 
 function renderTerminalCard(card, session, status, tabName) {
-  const details = tabName ? [] : [card.terminalLabel, card.path?.directory]
+  const details = tabName ? [sessionSubtitle(session)] : [card.terminalLabel, sessionSubtitle(session, card.path?.directory)]
   if (state.snapshot.instances.length > 1) details.push(instanceTitle(card))
   return renderNavigationCard(card, session, status, details, tabName)
 }
@@ -1223,8 +1228,7 @@ function renderServerSessions(instances, query) {
     const remaining = count - sessions.length
     const cards = sessions.map((session) => {
       const status = instance.connected ? statusFor(session) : { label: "offline", className: "offline" }
-      const time = state.showArchived ? `Archived ${prettyTime(session.time.archived)}` : prettyTime(session.time?.updated || session.time?.created)
-      const card = renderNavigationCard(instance, session, status, [[time, session.directory].filter(Boolean).join(" · ")])
+      const card = renderNavigationCard(instance, session, status, [sessionSubtitle(session, session.directory, state.showArchived)])
       if (state.showArchived) return card
       return `<div class="session-row">
         ${card}
@@ -2117,7 +2121,7 @@ function renderSessionDrawer(directory) {
       const status = statusFor(session)
       const current = session.id === state.routeSessionId
       const disabled = current || Boolean(state.switchingSessionId) || state.creatingSession
-      const detail = [prettyTime(session?.time?.updated || session?.time?.created), session.directory].filter(Boolean).join(" · ")
+      const detail = sessionSubtitle(session, session.directory)
       return `<button type="button" class="session-choice${current ? " current" : ""}" data-switch-session="${esc(session.id)}" ${disabled ? "disabled" : ""} ${current ? 'aria-current="true"' : ""}>
         <span class="session-choice-main"><strong>${esc(titleFor(session))}</strong><small>${esc(detail || session.id)}</small></span>
         <span class="badge ${esc(status.className)}">${esc(current ? "current" : status.label)}</span>
