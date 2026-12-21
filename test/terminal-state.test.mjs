@@ -1,6 +1,6 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { connectedTerminal, recentRootSessions, routeTerminal, selectionPending, terminalCards } from "../public/terminal-state.js"
+import { connectedTerminal, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards } from "../public/terminal-state.js"
 import { indexSessions } from "../public/event-stream.js"
 
 test("pending selection yields to an acknowledgement or a superseding terminal route, including a return to the original session", () => {
@@ -91,4 +91,20 @@ test("the session drawer filters by instance and exact terminal directory before
   assert.deepEqual(recentRootSessions(sessions, "shared", "/work").map((s) => s.id), ["new", "root"])
   assert.deepEqual(recentRootSessions(sessions, "shared", ""), [])
   assert.equal(recentRootSessions(sessions, "shared").length, 10)
+})
+
+test("the Sessions tab searches the whole server before limiting recent results", () => {
+  const chat = { instanceId: "shared", directory: "/Personal", id: "same", title: "General chat", time: { created: 1 } }
+  const sessions = [
+    chat, { ...chat, instanceId: "other" }, { ...chat, id: "child", parentID: "same" },
+    ...Array.from({ length: 11 }, (_, i) => ({ instanceId: "shared", id: String(i), time: { updated: i + 2 } })),
+  ]
+  const page = serverSessionPage(sessions, "shared", "")
+  assert.equal(page.sessions.length, 10)
+  assert.equal(page.remaining, 2)
+  assert.equal(page.sessions[0].id, "10")
+  assert.equal(serverSessionPage(sessions, "shared", "", 35).sessions.at(-1), chat)
+  assert.deepEqual(serverSessionPage(sessions, "shared", " CHAT "), { sessions: [chat], remaining: 0 })
+  assert.deepEqual(serverSessionPage(sessions, "shared", "/personal").sessions, [chat])
+  assert.deepEqual(serverSessionPage(sessions, "shared", "unknown").sessions, [])
 })

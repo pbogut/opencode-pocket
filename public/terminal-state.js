@@ -41,14 +41,29 @@ export function terminalRootId(terminal, sessions, instanceId) {
   return ""
 }
 
-export function recentRootSessions(sessions, instanceId, directory) {
-  // Only servers without terminals have an unrestricted picker.
+function rootSessions(sessions, instanceId, directory) {
   if (directory === "") return []
   return sessions
     .filter((session) => session.instanceId === instanceId && !session.parentID && !session.parentId)
     .filter((session) => directory === undefined || session.directory === directory)
     .sort((a, b) => (b.time?.updated || b.time?.created || 0) - (a.time?.updated || a.time?.created || 0))
-    .slice(0, 10)
+}
+
+export function recentRootSessions(sessions, instanceId, directory) {
+  return rootSessions(sessions, instanceId, directory).slice(0, 10)
+}
+
+export function serverSessionPage(sessions, instanceId, query, limit = 10) {
+  const search = query.trim().toLowerCase()
+  const matches = rootSessions(sessions, instanceId).filter((session) =>
+    !search || `${session.title || session.slug || session.id} ${session.directory || ""}`.toLowerCase().includes(search))
+  return { sessions: matches.slice(0, limit), remaining: Math.max(0, matches.length - limit) }
+}
+
+export function terminalName(instance, terminal) {
+  if (terminal.terminalLabel) return terminal.terminalLabel
+  const index = instance.terminals.filter((item) => item.connected).indexOf(terminal)
+  return `Terminal ${index + 1}`
 }
 
 export function terminalCards(instances, sessions) {
@@ -56,8 +71,8 @@ export function terminalCards(instances, sessions) {
   return instances.flatMap((instance) => {
     const live = (instance.terminals || []).filter((terminal) => terminal.connected)
     if (!live.length) return [instance]
-    return live.map((terminal, index) => ({
-      ...instance, tui: terminal, terminalId: terminal.instanceNonce, terminalLabel: terminal.terminalLabel || `Terminal ${index + 1}`,
+    return live.map((terminal) => ({
+      ...instance, tui: terminal, terminalId: terminal.instanceNonce, terminalLabel: terminalName(instance, terminal),
       path: { directory: terminal.directory || instance.path?.directory },
       activeSessionId: terminalRootId(terminal, sessions, instance.id),
     }))

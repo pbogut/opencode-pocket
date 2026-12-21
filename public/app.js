@@ -5,14 +5,17 @@ import { composerModel, conversationUsage, isStaleObservation, latestModels, rec
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
-import { connectedTerminal, recentRootSessions, routeTerminal, selectionPending, terminalCards, terminalRootId } from "./terminal-state.js"
+import { connectedTerminal, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
 
 const DRAFTS_KEY = "opencode-pocket-drafts-v1"
 const AGENT_SORT_KEY = "opencode-pocket-agent-sort-v1"
+const DRAWER_TAB_KEY = "opencode-pocket-drawer-tab-v1"
 const MODEL_SELECTIONS_KEY = "opencode-pocket-model-selections-v1"
 const QUICK_MESSAGES_KEY = "opencode-pocket-quick-messages-v1"
+const TERMINAL_ICON = `<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>`
+const SESSION_ICON = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-6 3V7a3 3 0 0 1 3-3Z"/><path d="M8 10h8m-8 4h5"/></svg>`
 const BOTTOM_THRESHOLD = 80
 const DEFAULT_NOTIFICATION_PREFERENCES = { blockers: true, completed: true }
 const IMAGE_MIME_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"])
@@ -54,6 +57,8 @@ const state = {
   sessionsOpen: false,
   conversationActionsOpen: false,
   agentDrawerOpen: false,
+  drawerTab: loadDrawerTab() === "sessions" ? "sessions" : "",
+  sessionLimits: new Map(),
   creatingSession: false,
   switchingSessionId: "",
   changesTimer: null,
@@ -136,6 +141,10 @@ function loadAgentSort() {
 
 function persistAgentSort() {
   try { localStorage.setItem(AGENT_SORT_KEY, state.agentSort) } catch {}
+}
+
+function loadDrawerTab() {
+  try { return localStorage.getItem(DRAWER_TAB_KEY) } catch { return "" }
 }
 
 function loadModelSelections() {
@@ -961,7 +970,11 @@ function agentPath(instance) {
 }
 
 function instanceTitle(instance) {
-  return instance?.serviceName || projectLabel(instance) || instance?.source || instance?.id || "Instance"
+  if (instance?.serviceName) return instance.serviceName
+  if (instance?.source === "service") return "Local OpenCode"
+  if (instance?.source === "configured") return "Configured server"
+  if (instance?.source === "plugin") return `Standalone · ${instance.id.slice(0, 6)}`
+  return projectLabel(instance) || instance?.id || "OpenCode"
 }
 
 function agentStatus(instance) {
@@ -1011,7 +1024,7 @@ function renderAgentSort() {
     ["recent", "Recency"],
     ["status", "Status"],
   ].map(([value, label]) => `<option value="${value}" ${state.agentSort === value ? "selected" : ""}>${label}</option>`).join("")
-  return `<label class="agent-sort"><span>Sort by</span><select data-agent-sort aria-label="Sort instances">${options}</select></label>`
+  return `<label class="agent-sort"><span>Sort by</span><select data-agent-sort aria-label="Sort terminals">${options}</select></label>`
 }
 
 function sortedAgentItems(instances) {
@@ -1029,21 +1042,46 @@ function sortedAgentItems(instances) {
   }), state.agentSort)
 }
 
-function renderAgentList(instances) {
-  if (!instances.length) return `<div class="empty">No OpenCode instances found.</div>`
-  return `${renderAgentSort()}<div class="agent-list">${sortedAgentItems(instances).map((item) => {
-    const { instance, session, statusDetails: status } = item
-    const details = [instance.terminalLabel, instance.path?.directory || instanceTitle(instance)].filter(Boolean).join(" · ")
-    const openable = session && instance.connected
-    const title = session ? titleFor(session) : instance.tui?.connected && instance.tui.route === "home" ? "Home" : "No active session"
-    return `<button class="agent-card" ${openable ? `data-open-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}" data-terminal-id="${esc(instance.terminalId || "")}"` : "disabled"}>
-      <span class="agent-main">
-        <span class="agent-title">${esc(title)}</span>
-        <span class="agent-subtitle">${esc(details)}</span>
-      </span>
-      <span class="badge ${status.className}">${esc(status.label)}</span>
-    </button>`
-  }).join("")}</div>`
+function renderNavigationCard(instance, session, status, details) {
+  const openable = session && instance.connected
+  const title = session ? titleFor(session) : instance.tui?.route === "home" ? "Home" : "No active session"
+  const current = openable && routeMatches(instance.id, session.id) && (connectedTui(instance)?.instanceNonce || "") === (instance.terminalId || "")
+  return `<button type="button" class="agent-card" ${current ? 'aria-current="true"' : ""} ${openable ? `data-open-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}" data-terminal-id="${esc(instance.terminalId || "")}"` : "disabled"}>
+    <span class="agent-main">
+      <span class="agent-title">${esc(title)}</span>
+      ${details.filter(Boolean).map((detail) => `<span class="agent-subtitle">${esc(detail)}</span>`).join("")}
+    </span>
+    <span class="badge ${esc(status.className)}">${esc(status.label)}</span>
+  </button>`
+}
+
+function renderAgentList(terminals) {
+  if (!terminals.length) return `<div class="empty">No terminals connected.</div>`
+  return `${renderAgentSort()}<div class="agent-list">${sortedAgentItems(terminals).map(({ instance, session, statusDetails }) =>
+    renderNavigationCard(instance, session, statusDetails, [instance.terminalLabel, instance.path?.directory || instanceTitle(instance)])
+  ).join("")}</div>`
+}
+
+function renderServerSessions(instances, query) {
+  if (!instances.length) return `<div class="empty">No OpenCode servers connected.</div>`
+  return instances.map((instance) => {
+    const name = instanceTitle(instance)
+    const { sessions, remaining } = serverSessionPage(state.snapshot.sessions, instance.id, query, state.sessionLimits.get(instance.id))
+    if (query.trim() && !sessions.length) return ""
+    const cards = sessions.map((session) => {
+      const status = instance.connected ? statusFor(session) : { label: "offline", className: "offline" }
+      const time = prettyTime(session.time?.updated || session.time?.created)
+      return renderNavigationCard(instance, session, status, [[time, session.directory].filter(Boolean).join(" · ")])
+    }).join("")
+    const disabled = !instance.connected || state.creatingSession || state.switchingSessionId
+    return `<section class="server-sessions">
+      <div class="server-heading"><h3>${esc(name)}${instance.connected ? "" : " · offline"}</h3>
+        <button type="button" class="icon-button" data-new-session data-instance-id="${esc(instance.id)}" aria-label="New session on ${esc(name)}" title="New session" ${disabled ? "disabled" : ""}>+</button>
+      </div>
+      <div class="agent-list">${cards || '<div class="sessions-empty">No sessions yet.</div>'}</div>
+      ${remaining ? `<button type="button" class="button more-sessions" data-more-sessions="${esc(instance.id)}" data-limit="${sessions.length}">Show more · ${remaining} left</button>` : ""}
+    </section>`
+  }).join("") || `<div class="empty">No matching sessions.</div>`
 }
 
 function notificationSupport() {
@@ -1313,7 +1351,7 @@ function renderConversationShell(empty = false, offline = false) {
   return `<div class="shell conversation${empty ? " empty-conversation" : ""}">
     <header class="topbar conversation-topbar">
       <div class="topbar-row">
-        <button class="icon-button agent-drawer-button${offline ? " offline-disabled" : ""}" data-open-agents aria-label="Open instances" title="Open instances" ${offline ? 'aria-disabled="true"' : ""}>☰</button>
+        <button class="icon-button agent-drawer-button${offline ? " offline-disabled" : ""}" data-open-agents aria-label="Open terminals and sessions" title="Terminals and sessions" ${offline ? 'aria-disabled="true"' : ""}>☰</button>
         <h1 class="session-title" data-session-title>${empty ? "OpenCode Pocket" : ""}</h1>
         <div class="agent-radar" data-agent-radar ${offline ? "hidden" : ""}></div>
         <div class="conversation-actions" data-conversation-actions ${empty ? "hidden" : ""}>
@@ -1323,34 +1361,44 @@ function renderConversationShell(empty = false, offline = false) {
               <span><strong>Context</strong><small data-context-usage>0 tokens</small></span>
               <span><strong>Cost</strong><small data-cost-usage>$0.00 spent</small></span>
             </div>
-            <button type="button" class="conversation-action" data-open-sessions role="menuitem"><span>Sessions</span><small>Switch or create</small></button>
+            <button type="button" class="conversation-action" data-open-sessions role="menuitem"><span>Recent sessions</span><small>Switch or create</small></button>
             <button type="button" class="conversation-action" data-open-changes role="menuitem" disabled><span>Git changes</span><small data-changes-menu-summary>No changes</small></button>
           </div>
         </div>
       </div>
-      <span class="badge session-status-sticky idle" data-session-status ${empty ? "hidden" : ""}>idle</span>
+      <div class="session-context" ${empty ? "hidden" : ""}>
+        <span data-session-meta></span>
+        <span class="badge idle" data-session-status>idle</span>
+      </div>
     </header>
-    <div class="meta" data-session-meta ${empty ? "hidden" : ""}></div>
     <div data-messages>${empty ? `<div class="no-session">
       <img src="/icon.svg" alt="" width="88" height="88">
-      <strong>${offline ? "Server is currently offline" : "Select an OpenCode instance"}</strong>
+      <strong>${offline ? "Server is currently offline" : "Choose a terminal or session"}</strong>
       ${offline
         ? `<button type="button" class="select-instance-button" data-retry-server ${state.retryingServer ? "disabled" : ""}><span aria-hidden="true">↻</span>${state.retryingServer ? "Checking…" : "Retry"}</button>`
-        : `<button type="button" class="select-instance-button" data-open-agents><span aria-hidden="true">☰</span>Select instance</button>`}
+        : `<button type="button" class="select-instance-button" data-open-agents><span aria-hidden="true">☰</span>Browse</button>`}
     </div>` : ""}</div>
     <div class="agent-swipe-edge" data-agent-swipe-edge aria-hidden="true" ${offline ? "hidden" : ""}></div>
     <div class="agent-drawer-overlay" data-agent-drawer-overlay hidden>
-      <button type="button" class="agent-drawer-backdrop" data-close-agents aria-label="Close instances"></button>
+      <button type="button" class="agent-drawer-backdrop" data-close-agents aria-label="Close sidebar" tabindex="-1"></button>
       <aside class="agent-drawer" role="dialog" aria-modal="true" aria-labelledby="agent-drawer-title">
         <header class="agent-drawer-header">
-          <div><h2 id="agent-drawer-title">OpenCode instances</h2><p data-agent-drawer-summary></p></div>
+          <h2 id="agent-drawer-title">OpenCode Pocket</h2>
           <div class="agent-drawer-actions">
             <button type="button" class="icon-button notification-button${state.notificationSubscription || state.ntfySettings.enabled ? " enabled" : ""}" data-notifications aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"></path><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.09A1.7 1.7 0 0 0 8.5 19.3a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.09A1.7 1.7 0 0 0 4.7 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.09A1.7 1.7 0 0 0 15.5 4.7a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.1.38.3.72.6 1 .3.28.7.42 1.1.4h.09v4h-.09A1.7 1.7 0 0 0 19.4 15Z"></path></svg></button>
-            <button type="button" class="icon-button refresh-button" data-refresh aria-label="Refresh instances" title="Refresh"><span aria-hidden="true">↻</span></button>
-            <button type="button" class="icon-button" data-close-agents aria-label="Close instances">×</button>
+            <button type="button" class="icon-button refresh-button" data-refresh aria-label="Refresh terminals and sessions" title="Refresh"><span aria-hidden="true">↻</span></button>
+            <button type="button" class="icon-button" data-close-agents aria-label="Close sidebar">×</button>
           </div>
         </header>
-        <div class="agent-drawer-content" data-agent-drawer-content></div>
+        <div class="drawer-tabs" role="tablist" aria-label="Browse OpenCode">
+          <button type="button" role="tab" id="terminals-tab" data-drawer-tab="terminals" aria-controls="drawer-panel">${TERMINAL_ICON}Terminals <span></span></button>
+          <button type="button" role="tab" id="sessions-tab" data-drawer-tab="sessions" aria-controls="drawer-panel">${SESSION_ICON}Sessions <span></span></button>
+        </div>
+        <div class="drawer-panel" role="tabpanel" id="drawer-panel">
+          <p data-drawer-hint></p>
+          <div class="model-search-wrap" hidden><input type="search" data-session-search placeholder="Search sessions" autocomplete="off" aria-label="Search sessions by title or directory"></div>
+          <div class="agent-drawer-content" data-agent-drawer-content></div>
+        </div>
       </aside>
     </div>
     <div class="changes-overlay" data-changes-overlay hidden>
@@ -1367,7 +1415,7 @@ function renderConversationShell(empty = false, offline = false) {
       <button type="button" class="sessions-backdrop" data-close-sessions aria-label="Close sessions"></button>
       <section class="sessions-drawer" role="dialog" aria-modal="true" aria-labelledby="sessions-title">
         <header class="sessions-header">
-          <div><h2 id="sessions-title">Sessions</h2><p data-sessions-summary></p></div>
+          <div><h2 id="sessions-title">Recent sessions</h2><p data-sessions-summary></p></div>
           <button type="button" class="icon-button" data-close-sessions aria-label="Close sessions">×</button>
         </header>
         <div class="sessions-content" data-sessions-content></div>
@@ -1694,7 +1742,21 @@ function setAgentDrawerOpen(open) {
   if (open && state.sessionsOpen) setSessionsOpen(false)
   state.agentDrawerOpen = open
   document.body.classList.toggle("agent-drawer-open", open)
+  if (!open) {
+    state.sessionLimits.clear()
+    const search = app.querySelector("[data-session-search]")
+    if (search) search.value = ""
+  }
   updateAgentNavigation()
+  if (open) app.querySelector('[data-drawer-tab][aria-selected="true"]')?.focus({ preventScroll: true })
+}
+
+function selectDrawerTab(tab) {
+  state.drawerTab = tab
+  try { localStorage.setItem(DRAWER_TAB_KEY, tab) } catch {}
+  updateAgentNavigation()
+  app.querySelector("[data-agent-drawer-content]").scrollTop = 0
+  app.querySelector('[data-drawer-tab][aria-selected="true"]').focus()
 }
 
 function updateAgentNavigation() {
@@ -1705,20 +1767,33 @@ function updateAgentNavigation() {
   const instances = state.snapshot.instances || []
   const cards = terminalCards(instances, state.sessionsById)
   overlay.hidden = !state.agentDrawerOpen && !agentSwipe?.active
-  const { counts } = agentSummary(cards)
-  overlay.querySelector("[data-agent-drawer-summary]").textContent = [
-    counts.working ? `${counts.working} working` : "",
-    counts.blocked ? `${counts.blocked} blocked` : "",
-    counts.idle ? `${counts.idle} idle` : "",
-    counts.offline ? `${counts.offline} offline` : "",
-  ].filter(Boolean).join(" · ") || "No instances"
   const radarHtml = renderAgentSummary(cards)
-  const drawerHtml = renderAgentList(cards)
-  const key = `${radarHtml}\n${drawerHtml}`
-  if (state.renderedAgentNavigation !== key) {
-    radar.innerHTML = radarHtml
+  if (radar.innerHTML !== radarHtml) radar.innerHTML = radarHtml
+  if (overlay.hidden) return
+
+  const terminals = cards.filter((card) => card.terminalId)
+  const tab = state.drawerTab || (terminals.length ? "terminals" : "sessions")
+  const sessions = tab === "sessions"
+  const counts = {
+    terminals: terminals.length,
+    sessions: state.snapshot.sessions.filter((session) => !session.parentID && !session.parentId).length,
+  }
+  for (const button of overlay.querySelectorAll("[data-drawer-tab]")) {
+    const selected = button.dataset.drawerTab === tab
+    button.setAttribute("aria-selected", String(selected))
+    button.tabIndex = selected ? 0 : -1
+    button.querySelector("span").textContent = counts[button.dataset.drawerTab]
+  }
+  overlay.querySelector("#drawer-panel").setAttribute("aria-labelledby", `${tab}-tab`)
+  overlay.querySelector("[data-drawer-hint]").textContent = sessions
+    ? "Open a session without switching terminals."
+    : "Follow a terminal and switch sessions together."
+  const search = overlay.querySelector("[data-session-search]")
+  search.parentElement.hidden = !sessions
+  const drawerHtml = sessions ? renderServerSessions(instances, search.value) : renderAgentList(terminals)
+  if (state.renderedAgentNavigation !== drawerHtml) {
     content.innerHTML = drawerHtml
-    state.renderedAgentNavigation = key
+    state.renderedAgentNavigation = drawerHtml
   }
 }
 
@@ -1780,8 +1855,11 @@ function updateSessionsView() {
   if (!overlay || !content) return
   overlay.hidden = !state.sessionsOpen
   const instance = instanceFor(state.routeInstanceId)
-  const directory = sessionDirectory(instance, connectedTui(instance))
-  overlay.querySelector("[data-sessions-summary]").textContent = directory || instanceTitle(instance)
+  const tui = connectedTui(instance)
+  const directory = sessionDirectory(instance, tui)
+  overlay.querySelector("[data-sessions-summary]").textContent = tui
+    ? `Switch ${terminalName(instance, tui)} · ${directory}`
+    : `${instanceTitle(instance)} · Independent`
   const html = renderSessionDrawer(directory)
   if (state.renderedSessions !== html) {
     content.innerHTML = html
@@ -1852,18 +1930,17 @@ function updateConversation(session) {
   const instance = instanceFor(state.routeInstanceId)
   const status = statusFor(session)
   app.querySelector("[data-session-title]").textContent = titleFor(session)
-  const meta = [instanceTitle(instance), session.directory || session.id].filter(Boolean).join(" · ")
   const tui = connectedTui(instance)
-  const syncLabel = isSessionInTui(instance, session.id)
-    ? "In TUI"
-    : state.pendingTuiSelection?.instanceId === instance?.id && state.pendingTuiSelection.sessionId === session.id
-      ? "Syncing TUI"
-      : tui ? "TUI connected" : ""
-  app.querySelector("[data-session-meta]").innerHTML = `<span class="meta-detail">${esc(meta)}</span>${syncLabel ? `<span class="tui-sync-status">${syncLabel}</span>` : ""}`
+  const mode = tui
+    ? `${state.pendingTuiSelection ? "Syncing" : "Following"} ${terminalName(instance, tui)}`
+    : `Independent · ${instanceTitle(instance)}`
+  const meta = app.querySelector("[data-session-meta]")
+  meta.title = `${mode} · ${session.directory || session.id}`
+  meta.innerHTML = `${tui ? TERMINAL_ICON : SESSION_ICON}<span class="context-label">${esc(mode)}</span><span class="context-directory"><bdi dir="ltr">${esc(session.directory || session.id)}</bdi></span>`
   updateConversationUsage(session)
   const badge = app.querySelector("[data-session-status]")
   badge.textContent = status.label
-  badge.className = `badge session-status-sticky ${status.className}`
+  badge.className = `badge ${status.className}`
   const stop = app.querySelector("[data-stop]")
   const activity = session.status?.type
   const active = status.className !== "attention" && (activity === "busy" || activity === "retry")
@@ -2346,6 +2423,7 @@ app.addEventListener("pointermove", (event) => {
   if (!agentSwipe.active) {
     if (dy > 12 && dy > dx) return finishAgentSwipe(agentSwipe.mode === "close")
     if (dx < 10 || dx < dy * 1.25) return
+    agentSwipe.active = true
     updateAgentNavigation()
     const overlay = app.querySelector("[data-agent-drawer-overlay]")
     const drawer = overlay?.querySelector(".agent-drawer")
@@ -2353,7 +2431,6 @@ app.addEventListener("pointermove", (event) => {
     overlay.hidden = false
     overlay.classList.add("dragging")
     document.body.classList.add("agent-drawer-open")
-    agentSwipe.active = true
     agentSwipe.width = drawer.getBoundingClientRect().width
   }
   const overlay = app.querySelector("[data-agent-drawer-overlay]")
@@ -2412,21 +2489,22 @@ async function switchSession(sessionId) {
   }
 }
 
-async function createAndOpenSession() {
+async function createAndOpenSession(serverId) {
   if (state.creatingSession || state.switchingSessionId) return
-  const instanceId = state.routeInstanceId
-  const current = sessionFor(instanceId, state.routeSessionId)
-  if (!instanceId || !current) return
+  const instanceId = serverId || state.routeInstanceId
   const instance = instanceFor(instanceId)
-  const tui = connectedTui(instance)
-  const directory = sessionDirectory(instance, tui) ?? current.directory ?? ""
+  if (!instance) return
+  // The sidebar's + belongs to a server, even while following one of its terminals.
+  const tui = serverId ? null : connectedTui(instance)
+  const directory = serverId ? "" : sessionDirectory(instance, tui) ?? sessionFor(instanceId, state.routeSessionId)?.directory ?? ""
   const stillHere = navigationGuard()
   state.creatingSession = true
-  updateSessionsView()
+  if (serverId) updateAgentNavigation()
+  else updateSessionsView()
   try {
     const session = await api(`/api/instances/${encodeURIComponent(instanceId)}/sessions`, {
       method: "POST",
-      body: JSON.stringify({ directory, terminalId: tui?.instanceNonce || "" }),
+      body: JSON.stringify({ directory, terminalId: tui?.instanceNonce }),
     })
     if (!stillHere()) return
     if (!sessionFor(instanceId, session.id)) {
@@ -2435,10 +2513,10 @@ async function createAndOpenSession() {
       state.snapshot.sessions.unshift(created)
     }
     const selection = tui ? { instanceId, sessionId: session.id, routeSequence: tui.routeSequence } : null
-    // A terminal report can arrive before the POST completes, even when a
-    // notification opened this conversation without following the terminal.
+    // A terminal report can arrive before the POST completes.
     followTerminal(instanceId, tui?.instanceNonce, selection)
-    setSessionsOpen(false)
+    if (serverId) setAgentDrawerOpen(false)
+    else setSessionsOpen(false)
     if (selection && !selectionPending(connectedTui(instanceFor(instanceId)), selection)) {
       if (!reconcileTuiRoute()) render()
       return
@@ -2448,7 +2526,8 @@ async function createAndOpenSession() {
     if (stillHere()) showToast(error.message)
   } finally {
     state.creatingSession = false
-    updateSessionsView()
+    if (serverId) updateAgentNavigation()
+    else updateSessionsView()
   }
 }
 
@@ -2578,6 +2657,13 @@ app.addEventListener("toggle", (event) => {
 }, true)
 
 app.addEventListener("keydown", (event) => {
+  const tab = event.target.closest("[data-drawer-tab]")
+  if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    event.preventDefault()
+    const first = event.key === "Home" || (event.key !== "End" && tab.dataset.drawerTab === "sessions")
+    selectDrawerTab(first ? "terminals" : "sessions")
+    return
+  }
   if (event.key === "Escape" && state.quickMessagesOpen) {
     event.preventDefault()
     setQuickMessagesOpen(false)
@@ -2687,6 +2773,13 @@ app.addEventListener("change", (event) => {
 })
 
 app.addEventListener("input", (event) => {
+  if (event.target.matches("[data-session-search]")) {
+    state.drawerTab = "sessions"
+    state.sessionLimits.clear()
+    updateAgentNavigation()
+    app.querySelector("[data-agent-drawer-content]").scrollTop = 0
+    return
+  }
   const search = event.target.closest("[data-model-search]")
   if (!search) return
   state.modelQuery = search.value
@@ -2709,6 +2802,15 @@ app.addEventListener("click", async (event) => {
     return
   }
 
+  if (target.dataset.drawerTab) {
+    selectDrawerTab(target.dataset.drawerTab)
+    return
+  }
+  if (target.dataset.moreSessions) {
+    state.sessionLimits.set(target.dataset.moreSessions, Number(target.dataset.limit) + 25)
+    updateAgentNavigation()
+    return
+  }
   if (target.dataset.openSession) {
     const instanceId = target.dataset.instanceId
     const sessionId = target.dataset.openSession
@@ -2745,7 +2847,6 @@ app.addEventListener("click", async (event) => {
   if (target.hasAttribute("data-open-agents")) {
     if (state.serverOffline) return
     setAgentDrawerOpen(true)
-    requestAnimationFrame(() => app.querySelector(".agent-drawer-header [data-close-agents]")?.focus())
     return
   }
   if (target.hasAttribute("data-close-agents")) {
@@ -2926,7 +3027,7 @@ app.addEventListener("click", async (event) => {
     return
   }
   if (target.hasAttribute("data-new-session")) {
-    await createAndOpenSession()
+    await createAndOpenSession(target.dataset.instanceId)
     return
   }
   if (target.dataset.switchSession) {
@@ -3109,6 +3210,7 @@ window.addEventListener("hashchange", () => {
   state.sessionsOpen = false
   state.conversationActionsOpen = false
   state.agentDrawerOpen = false
+  state.sessionLimits.clear()
   state.diffs.clear()
   state.diffErrors.clear()
   state.loadingDiffs.clear()
@@ -3225,3 +3327,4 @@ resumeEventStream()
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {})
 render()
+if (!initialRoute.sessionId) setAgentDrawerOpen(true)
