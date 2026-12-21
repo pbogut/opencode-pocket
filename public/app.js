@@ -988,8 +988,14 @@ function agentStatus(instance) {
 function agentSummary(instances) {
   const counts = { working: 0, blocked: 0, idle: 0, offline: 0 }
   const blocked = []
+  const seen = new Set()
   for (const instance of instances) {
     const { session, status } = agentStatus(instance)
+    if (session) {
+      const key = sessionKey(instance.id, session.id)
+      if (seen.has(key)) continue
+      seen.add(key)
+    }
     if (status.className === "busy" || status.className === "retry") counts.working += 1
     else if (status.className === "attention") {
       counts.blocked += 1
@@ -1008,14 +1014,15 @@ function renderAgentSummary(instances) {
     ["offline", counts.offline, "offline"],
   ].filter(([, count]) => count > 0)
   const summaryItems = counts.blocked ? [...countItems, ["blocked", counts.blocked]] : countItems
-  const summaryLabel = summaryItems.map(([label, count]) => `${count} ${label}`).join(", ") || "No instances"
+  const summaryLabel = summaryItems.map(([label, count]) => `${count} ${label}`).join(", ")
   const countsHtml = countItems.map(([label, count, className]) => `<span class="agent-count ${className}" title="${esc(`${count} ${label}`)}"><i aria-hidden="true"></i>${count}</span>`).join("")
   const currentIndex = blocked.findIndex(({ instance, session }) => routeMatches(instance.id, session.id))
   const nextBlocked = blocked[currentIndex >= 0 ? (currentIndex + 1) % blocked.length : 0]
   const alert = nextBlocked
-    ? `<button type="button" class="agent-alert blocked" data-open-session="${esc(nextBlocked.session.id)}" data-instance-id="${esc(nextBlocked.instance.id)}" data-terminal-id="${esc(nextBlocked.instance.terminalId || "")}" aria-label="Open next blocked session: ${esc(titleFor(nextBlocked.session))}" title="Open next blocked session"><i aria-hidden="true"></i><strong>${counts.blocked} blocked</strong></button>`
+    ? `<button type="button" class="agent-alert blocked" data-open-session="${esc(nextBlocked.session.id)}" data-instance-id="${esc(nextBlocked.instance.id)}" aria-label="Open next blocked session: ${esc(titleFor(nextBlocked.session))}" title="Open next blocked session"><i aria-hidden="true"></i><strong>${counts.blocked} blocked</strong></button>`
     : ""
-  return `<button type="button" class="agent-summary" data-open-agents aria-label="Open instances. ${esc(summaryLabel)}">${countsHtml}</button>${alert}`
+  const summary = countsHtml ? `<button type="button" class="agent-summary" data-open-agents aria-label="Open terminals and sessions. ${esc(summaryLabel)}">${countsHtml}</button>` : ""
+  return summary + alert
 }
 
 function renderAgentSort() {
