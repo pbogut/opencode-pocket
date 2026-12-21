@@ -48,8 +48,41 @@ test("running tools share a group with completed actions across assistant messag
   assert.deepEqual(activitySummary(rows[0].blocks[0].activity), { completed: "1 tool", active: ["execute"] })
 })
 
-test("failures, text, files and diffs stay separate and break runs", () => {
-  for (const boundary of [tool("shell", "error"), tool("shell", "failed"), text, { type: "patch" }, { type: "file" }]) {
+test("changes stay with surrounding activity and count each changed file once", () => {
+  const first = { type: "patch", files: ["a.js", "a.js"] }
+  const second = { type: "patch", files: ["a.js", "b.js"] }
+  const rows = messageRows([
+    assistant("a", tool("shell"), tool("patch"), first),
+    assistant("b", thought, second),
+    assistant("c", tool("read", "running")),
+  ])
+  assert.equal(rows.length, 1)
+  const [group] = rows[0].blocks
+  assert.deepEqual(group.activity.map(({ part }) => part.type), ["tool", "tool", "patch", "reasoning", "patch", "tool"])
+  assert.deepEqual(activitySummary(group.activity), {
+    completed: "1 command, 1 edit, 1 thought, 2 files changed", active: ["read"],
+  })
+})
+
+test("a standalone change collapses with its original turn and leaves assistant text visible", () => {
+  const rows = messageRows(conversationMessages([
+    { type: "user", id: "prompt", text: "Update the layout" },
+    { type: "assistant", id: "a", snapshot: { files: ["layout.js"] } },
+    { type: "assistant", id: "b", content: [text] },
+  ]))
+  const group = rows[1].blocks[0].activity
+  assert.deepEqual(activitySummary(group), { completed: "1 file changed", active: [] })
+  assert.equal(group[0].message.info.parentID, "prompt")
+  assert.equal(rows[2].blocks[0].part.text, text.text)
+})
+
+test("a change without file names still has a summary", () => {
+  const [row] = messageRows([assistant("a", { type: "patch" })])
+  assert.deepEqual(activitySummary(row.blocks[0].activity), { completed: "Changes", active: [] })
+})
+
+test("failures, text and attachments stay separate and break runs", () => {
+  for (const boundary of [tool("shell", "error"), tool("shell", "failed"), text, { type: "file" }]) {
     const [row] = messageRows([assistant("a", tool("read"), boundary, tool("read"), thought)])
     assert.deepEqual(row.blocks.map((block) => block.activity?.length), [1, undefined, 2])
     assert.equal(row.blocks[1].part, boundary)

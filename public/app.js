@@ -719,6 +719,7 @@ function durationLabel(time) {
 
 function partKey(message, part, index) {
   const id = part.id || part.callID || `${message?.info?.id || message?.id || "message"}:${index}`
+  if (part.type === "patch") return scopedKey(state.routeInstanceId, state.routeSessionId, "patch", id)
   return scopedKey(state.routeInstanceId, state.routeSessionId, id)
 }
 
@@ -807,7 +808,7 @@ function renderDiffFiles(messageId) {
 function renderPatchPart(message, part, index) {
   const info = message?.info || message
   const messageId = info?.parentID || ""
-  const key = scopedKey(state.routeInstanceId, state.routeSessionId, "patch", partKey(message, part, index))
+  const key = partKey(message, part, index)
   const files = [...new Set(Array.isArray(part.files) ? part.files : [])]
   return `<details class="diff-block" data-part-key="${esc(key)}" ${messageId ? `data-diff-message="${esc(messageId)}"` : ""} ${state.expandedParts.has(key) ? "open" : ""}>
     <summary>
@@ -3107,13 +3108,10 @@ app.addEventListener("paste", (event) => {
   addImageFiles(files)
 })
 
-app.addEventListener("toggle", (event) => {
-  const details = event.target
-  // Restoring an open tool inside a closed group must not pause auto-scroll.
-  if (details.open && details.closest(".activity-group:not([open])")) return
+function onDetailsToggle(details) {
   const action = details.open ? "add" : "delete"
   if (details.matches("details.activity-group")) {
-    for (const item of details.querySelectorAll("[data-part-key]")) state.expandedActivity[action](item.dataset.partKey)
+    for (const item of details.querySelectorAll(":scope > .message-parts > [data-part-key]")) state.expandedActivity[action](item.dataset.partKey)
   } else if (details.matches("details[data-part-key]")) {
     state.expandedParts[action](details.dataset.partKey)
   } else return
@@ -3124,7 +3122,12 @@ app.addEventListener("toggle", (event) => {
     state.followMessages = isNearBottom()
   }
   updateScrollToLatestButton()
-}, true)
+}
+
+// A live update can replace the details element before its queued toggle event fires.
+new MutationObserver((changes) => {
+  for (const { target } of changes) onDetailsToggle(target)
+}).observe(app, { subtree: true, attributeFilter: ["open"] })
 
 app.addEventListener("keydown", (event) => {
   if (event.target.closest("dialog")) return

@@ -200,7 +200,7 @@ From a conversation:
 - choose thinking effort next to the model name when the model offers variants. Select `default` to clear the override. Each assistant reply shows the variant used for that reply
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
 - attach images from the picker or paste screenshots into the composer; remove unwanted previews before sending
-- assistant activity starts collapsed. A spinner marks the current tool or `Thinking` beside the completed counts. Tap the summary to see each action, then tap a command for its options and output. Commands you type with `!`, errors and file changes stay visible
+- assistant activity starts collapsed. The summary counts actions and distinct files changed. A spinner marks the current tool or `Thinking`. Tap the summary to see each action, then tap `Changes` for file diffs or a command for its options and output. Commands you type with `!` and errors stay visible
 - open the changes view to inspect changed turns and load file diffs on demand
 - tap the microphone to dictate and tap again to finish
 - press Send with an empty composer to choose a quick message, or hold Send to replace the current draft; choosing one switches to its configured mode and sends it

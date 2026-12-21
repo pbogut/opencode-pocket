@@ -13,7 +13,7 @@ export function shellInput(name, input) {
 }
 
 function isActivity(part) {
-  if (part?.type === "reasoning") return true
+  if (part?.type === "reasoning" || part?.type === "patch") return true
   if (part?.type !== "tool" || part.state?.error) return false
   // The transcript adapter gives assistant tools part IDs. A user's !command
   // is a standalone bash record with only a message ID.
@@ -51,7 +51,13 @@ export function messageRows(messages) {
 export function activitySummary(items) {
   const counts = { command: 0, edit: 0, thought: 0, read: 0, tool: 0 }
   const active = []
+  let files
   for (const { part } of items) {
+    if (part.type === "patch") {
+      files ??= new Set()
+      for (const file of Array.isArray(part.files) ? part.files : []) files.add(file)
+      continue
+    }
     if (part.type === "reasoning") {
       if (Number.isFinite(part.time?.end)) counts.thought++
       else active.push("Thinking")
@@ -65,6 +71,7 @@ export function activitySummary(items) {
     else counts.tool++
   }
   const completed = Object.entries(counts).filter(([, count]) => count)
-    .map(([label, count]) => `${count} ${label}${count === 1 ? "" : "s"}`).join(", ")
-  return { completed, active }
+    .map(([label, count]) => `${count} ${label}${count === 1 ? "" : "s"}`)
+  if (files) completed.push(files.size ? `${files.size} ${files.size === 1 ? "file" : "files"} changed` : "Changes")
+  return { completed: completed.join(", "), active }
 }
