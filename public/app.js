@@ -22,6 +22,7 @@ const MODEL_SELECTIONS_KEY = "opencode-pocket-model-selections-v1"
 const QUICK_MESSAGES_KEY = "opencode-pocket-quick-messages-v1"
 const TERMINAL_ICON = `<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>`
 const SESSION_ICON = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-6 3V7a3 3 0 0 1 3-3Z"/><path d="M8 10h8m-8 4h5"/></svg>`
+const ARCHIVE_ICON = `<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-10 4h6"/></svg>`
 const BOTTOM_THRESHOLD = 80
 const DEFAULT_NOTIFICATION_PREFERENCES = { blockers: true, completed: true }
 const IMAGE_MIME_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"])
@@ -65,6 +66,7 @@ const state = {
   agentDrawerOpen: false,
   sidebarCollapsed: loadSidebarCollapsed(),
   drawerTab: loadDrawerTab() === "sessions" ? "sessions" : "",
+  showArchived: false,
   sessionPages: new Map(),
   searchPages: new Map(),
   serverPreferences: loadServerPreferences(),
@@ -1155,25 +1157,29 @@ function renderAgentList(terminals) {
 
 function renderServerSessions(instances, query) {
   if (!instances.length) return `<div class="empty">No OpenCode servers connected.</div>`
-  const pages = query.trim() ? state.searchPages : state.sessionPages
+  const filtered = state.showArchived || query.trim()
+  const pages = filtered ? state.searchPages : state.sessionPages
   return instances.map((instance) => {
     const name = instanceTitle(instance, true)
     const title = instanceTitle(instance)
     const address = serverAddress(instance)
     const { expanded, count, sessions } = serverSessionPage(state.snapshot.sessions, instance.id, query, {
       ...pages.get(instance.id),
+      archived: state.showArchived,
       serverCount: instances.length,
       savedExpanded: state.serverPreferences.get(instance.id)?.expanded,
     })
-    if (query.trim() && !count) return ""
+    if (filtered && !count) return ""
     const remaining = count - sessions.length
     const cards = sessions.map((session) => {
       const status = instance.connected ? statusFor(session) : { label: "offline", className: "offline" }
-      const time = prettyTime(session.time?.updated || session.time?.created)
+      const time = state.showArchived ? `Archived ${prettyTime(session.time.archived)}` : prettyTime(session.time?.updated || session.time?.created)
+      const card = renderNavigationCard(instance, session, status, [[time, session.directory].filter(Boolean).join(" · ")])
+      if (state.showArchived) return card
       return `<div class="session-row">
-        ${renderNavigationCard(instance, session, status, [[time, session.directory].filter(Boolean).join(" · ")])}
-        <button type="button" class="icon-button" data-archive-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}" aria-label="Archive ${esc(titleFor(session))}" title="Archive session" ${instance.connected ? "" : "disabled"}>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-10 4h6"/></svg>
+        ${card}
+        <button type="button" class="icon-button archive-button" data-archive-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}" aria-label="Archive ${esc(titleFor(session))}" title="Archive session" ${instance.connected ? "" : "disabled"}>
+          ${ARCHIVE_ICON}
         </button>
       </div>`
     }).join("")
@@ -1195,7 +1201,7 @@ function renderServerSessions(instances, query) {
         ${expanded && remaining ? `<button type="button" class="button more-sessions" data-more-sessions="${esc(instance.id)}" data-limit="${sessions.length}">Show more · ${remaining} left</button>` : ""}
       </div>
     </section>`
-  }).join("") || `<div class="empty">No matching sessions.</div>`
+  }).join("") || `<div class="empty">${state.showArchived && !query.trim() ? "No archived sessions." : "No matching sessions."}</div>`
 }
 
 function openServerNameEditor(instance) {
@@ -1524,7 +1530,10 @@ function renderAgentDrawer() {
           <button type="button" role="tab" id="sessions-tab" data-drawer-tab="sessions" aria-controls="drawer-panel">${SESSION_ICON}Sessions <span></span></button>
         </div>
         <div class="drawer-panel" role="tabpanel" id="drawer-panel">
-          <div class="model-search-wrap" hidden><input type="search" data-session-search placeholder="Search sessions" autocomplete="off" aria-label="Search sessions by title or directory"></div>
+          <div class="model-search-wrap session-search" hidden>
+            <input type="search" data-session-search autocomplete="off">
+            <button type="button" class="icon-button archive-button" data-toggle-archived aria-label="Show archived sessions">${ARCHIVE_ICON}</button>
+          </div>
           <div class="agent-drawer-content" data-agent-drawer-content></div>
         </div>
       </aside>
@@ -1913,9 +1922,17 @@ function setChangesOpen(open) {
 }
 
 function resetSessionBrowser() {
+  state.showArchived = false
   state.sessionPages.clear()
   state.searchPages.clear()
   app.querySelector("[data-session-search]").value = ""
+  app.querySelector("[data-agent-drawer-content]").scrollTop = 0
+}
+
+function updateSessionFilter() {
+  state.drawerTab = "sessions"
+  state.searchPages.clear()
+  updateAgentNavigation()
   app.querySelector("[data-agent-drawer-content]").scrollTop = 0
 }
 
@@ -2002,6 +2019,11 @@ function updateAgentNavigation() {
   }
   overlay.querySelector("#drawer-panel").setAttribute("aria-labelledby", `${tab}-tab`)
   search.parentElement.hidden = !sessions
+  search.placeholder = state.showArchived ? "Search archived sessions" : "Search sessions"
+  search.setAttribute("aria-label", `${search.placeholder} by title or directory`)
+  const archiveToggle = overlay.querySelector("[data-toggle-archived]")
+  archiveToggle.setAttribute("aria-pressed", String(state.showArchived))
+  archiveToggle.title = state.showArchived ? "Back to sessions" : "Show archived sessions"
   const drawerHtml = sessions ? renderServerSessions(instances, search.value) : renderAgentList(terminals)
   if (state.renderedAgentNavigation !== drawerHtml) {
     const focusedServer = document.activeElement?.dataset.toggleServer
@@ -3171,10 +3193,7 @@ app.addEventListener("change", (event) => {
 
 app.addEventListener("input", (event) => {
   if (event.target.matches("[data-session-search]")) {
-    state.drawerTab = "sessions"
-    state.searchPages.clear()
-    updateAgentNavigation()
-    app.querySelector("[data-agent-drawer-content]").scrollTop = 0
+    updateSessionFilter()
     return
   }
   const search = event.target.closest("[data-model-search]")
@@ -3203,6 +3222,11 @@ app.addEventListener("click", async (event) => {
     target.closest("dialog").close()
     return
   }
+  if (target.hasAttribute("data-toggle-archived")) {
+    state.showArchived = !state.showArchived
+    updateSessionFilter()
+    return
+  }
   if (target.dataset.archiveSession) {
     openArchiveDialog(target)
     return
@@ -3218,13 +3242,13 @@ app.addEventListener("click", async (event) => {
   }
   if (target.dataset.toggleServer || target.dataset.moreSessions) {
     const id = target.dataset.toggleServer || target.dataset.moreSessions
-    const searching = app.querySelector("[data-session-search]").value.trim()
+    const filtered = state.showArchived || app.querySelector("[data-session-search]").value.trim()
     if (target.dataset.moreSessions) {
-      const pages = searching ? state.searchPages : state.sessionPages
+      const pages = filtered ? state.searchPages : state.sessionPages
       pages.set(id, { limit: Number(target.dataset.limit) + 25 })
     } else {
       const expanded = target.getAttribute("aria-expanded") !== "true"
-      if (searching) state.searchPages.set(id, { ...state.searchPages.get(id), searchExpanded: expanded })
+      if (filtered) state.searchPages.set(id, { ...state.searchPages.get(id), searchExpanded: expanded })
       else saveServerPreference(id, { expanded })
     }
     updateAgentNavigation()

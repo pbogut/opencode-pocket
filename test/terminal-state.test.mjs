@@ -93,7 +93,7 @@ test("the session drawer filters by instance and exact terminal directory before
   assert.equal(recentRootSessions(sessions, "shared").length, 10)
 })
 
-test("archived roots stay out of session lists, counts, search and recent directories", () => {
+test("archived roots stay out of the default session list, counts, search and recent directories", () => {
   const archived = { instanceId: "one", id: "same", directory: "/old", time: { archived: 12, updated: 11 } }
   const visible = { instanceId: "one", id: "visible", directory: "/work", time: { updated: 1 } }
   const sessions = [archived, visible, { ...archived, instanceId: "two", time: { created: 1 } }]
@@ -103,6 +103,21 @@ test("archived roots stay out of session lists, counts, search and recent direct
   assert.deepEqual(recentRootSessions(sessions, "one"), [visible])
   assert.deepEqual(recentRootSessions(sessions, "one", "/old"), [])
   assert.deepEqual(newSessionDirectories({ id: "one" }, sessions, archived), { directory: "", choices: ["/work"] })
+})
+
+test("the archive searches only archived roots on each server and shows the most recently archived first", () => {
+  const first = { instanceId: "one", id: "first", title: "Recipes", directory: "/old", time: { archived: 10, updated: 9 } }
+  const last = { ...first, id: "last", title: "Travel", time: { archived: 20, updated: 2 } }
+  const sessions = [
+    first, last, { ...last, instanceId: "two" }, { ...last, id: "visible", time: { updated: 30 } },
+    { ...last, id: "child", parentID: "last" }, { ...last, id: "child2", parentId: "last" },
+  ]
+  const page = (query, options) => serverSessionPage(sessions, "one", query, { archived: true, savedExpanded: false, ...options })
+  assert.deepEqual(page("", { limit: 1 }), { expanded: true, count: 2, sessions: [last] })
+  assert.deepEqual(page("/OLD").sessions, [last, first])
+  assert.deepEqual(page("recipes", { limit: 1 }).sessions, [first])
+  assert.deepEqual(page("", { searchExpanded: false }), { expanded: false, count: 2, sessions: [] })
+  assert.equal(page("missing").count, 0)
 })
 
 test("the Sessions tab searches the whole server before limiting recent results", () => {

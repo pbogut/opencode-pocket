@@ -170,7 +170,9 @@ Tap a tab or swipe across the tab strip. Pocket remembers your choice in this br
 
 Each heading shows the number of root sessions on that server. Expand it to see the 10 most recent, then use `Show more` for older sessions. Searching by title or directory reveals matches across all servers, including collapsed ones. Clear the search to restore your layout.
 
-Tap the archive icon beside a session or choose **⋮ → Archive session** in a conversation. Check the title and server, then confirm. OpenCode keeps the messages. Pocket excludes archived sessions from counts, search results and **Recent sessions**. An open conversation stays open, including when you follow a terminal.
+Tap the archive icon beside a session or choose **⋮ → Archive session** in a conversation. Check the title and server, then confirm. OpenCode keeps the messages. An open conversation stays open, including when you follow a terminal.
+
+To find an archived conversation, tap the archive icon beside **Search sessions**. The icon lights up and each server lists its most recently archived sessions first. You can search by title or directory and open a conversation without restoring it. Tap the icon again to return to the regular list. Archived sessions stay out of the **Sessions** tab count and **Recent sessions**.
 
 The heading for each server shows its address and stays visible as you scroll. Tap the pencil to give a server a name such as `Coding` or `Chat`. Clear the name and save to return to the address. When several servers are connected, each terminal card also shows its server.
 

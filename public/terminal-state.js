@@ -41,14 +41,18 @@ export function terminalRootId(terminal, sessions, instanceId) {
   return ""
 }
 
-export function isListedSession(session) {
-  return !session.parentID && !session.parentId && session.time?.archived == null
+function matchesSessionList(session, archived) {
+  return !session.parentID && !session.parentId && (session.time?.archived != null) === archived
 }
 
-function rootSessions(sessions, instanceId, directory) {
+export function isListedSession(session) {
+  return matchesSessionList(session, false)
+}
+
+function rootSessions(sessions, instanceId, { directory, archived = false } = {}) {
   if (directory === "") return []
   return sessions
-    .filter((session) => session.instanceId === instanceId && isListedSession(session))
+    .filter((session) => session.instanceId === instanceId && matchesSessionList(session, archived))
     .filter((session) => directory === undefined || session.directory === directory)
 }
 
@@ -57,7 +61,7 @@ function newestFirst(a, b) {
 }
 
 export function recentRootSessions(sessions, instanceId, directory) {
-  return rootSessions(sessions, instanceId, directory).sort(newestFirst).slice(0, 10)
+  return rootSessions(sessions, instanceId, { directory }).sort(newestFirst).slice(0, 10)
 }
 
 export function newSessionDirectories(instance, sessions, current, preferred) {
@@ -74,12 +78,13 @@ export function newSessionDirectories(instance, sessions, current, preferred) {
 }
 
 export function serverSessionPage(sessions, instanceId, query, options = {}) {
-  const { limit = 10, serverCount = 1, savedExpanded, searchExpanded = true } = options
+  const { limit = 10, serverCount = 1, savedExpanded, searchExpanded = true, archived = false } = options
   const search = query.trim().toLowerCase()
-  const expanded = search ? searchExpanded : savedExpanded ?? serverCount === 1
-  const matches = rootSessions(sessions, instanceId).filter((session) =>
+  const expanded = search || archived ? searchExpanded : savedExpanded ?? serverCount === 1
+  const matches = rootSessions(sessions, instanceId, { archived }).filter((session) =>
     !search || `${session.title || session.slug || session.id} ${session.directory || ""}`.toLowerCase().includes(search))
-  return { expanded, count: matches.length, sessions: expanded ? matches.sort(newestFirst).slice(0, limit) : [] }
+  const order = archived ? (a, b) => b.time.archived - a.time.archived : newestFirst
+  return { expanded, count: matches.length, sessions: expanded ? matches.sort(order).slice(0, limit) : [] }
 }
 
 export function terminalName(instance, terminal) {
