@@ -2,7 +2,8 @@ import { completionId, completionTag, isVisibleSession } from "./notification-st
 import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
 import { applyMessagePatch, applyStatePatch, createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
 import { renderMarkdown } from "./markdown.js"
-import { composerModel, conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "./model-state.js"
+import { activitySummary, messageRows, shellInput } from "./message-groups.js"
+import { composerModel, conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages } from "./model-state.js"
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
@@ -99,6 +100,7 @@ const state = {
   directFollowInstanceId: initialRoute.sessionId && !initialFollow ? initialRoute.instanceId : "",
   pendingTuiSelection: null,
   expandedParts: new Set(),
+  expandedActivity: new Set(),
   notificationsOpen: false,
   notificationConfig: null,
   notificationSubscription: null,
@@ -713,8 +715,8 @@ function renderReasoning(message, part, index) {
   const firstLine = text.split("\n").find((line) => line.trim())?.trim() || "Completed"
   const duration = durationLabel(part.time)
   const summary = `<span class="thought-summary"><strong>Thought:</strong> ${esc(firstLine)}</span>${duration ? `<span class="part-duration">${duration}</span>` : ""}`
-  if (!text.includes("\n") && text.length <= 120) return `<div class="thought-line">${summary}</div>`
   const key = partKey(message, part, index)
+  if (!text.includes("\n") && text.length <= 120) return `<div class="thought-line" data-part-key="${esc(key)}">${summary}</div>`
   return `<details class="thought-block" data-part-key="${esc(key)}" ${state.expandedParts.has(key) ? "open" : ""}>
     <summary>${summary}</summary>
     <div class="thought-detail">${esc(text)}</div>
@@ -726,15 +728,13 @@ function renderTool(message, part, index) {
   const status = toolState.status || "pending"
   const input = toolState.input && typeof toolState.input === "object" ? toolState.input : {}
   const toolName = part.tool || part.name || "tool"
-  const isShell = toolName === "bash"
+  const shell = shellInput(toolName, input)
   const isTask = toolName === "task"
-  const command = isShell
-    ? typeof input.command === "string" ? input.command : Array.isArray(input.command) ? input.command.join(" ") : ""
-    : ""
+  const command = shell?.command || ""
   const firstCommandLine = command.split("\n")[0]
   const title = isTask
     ? input.description || toolState.title || "Subagent task"
-    : firstCommandLine ? `$ ${firstCommandLine}` : toolState.title || toolName
+    : firstCommandLine ? `$ ${firstCommandLine}` : toolState.title || input.path || input.filePath || toolName
   const duration = durationLabel(toolState.time)
   const key = partKey(message, part, index)
   const inputText = isTask ? input.prompt || "" : command || (Object.keys(input).length ? detailText(input) : "")
@@ -742,6 +742,7 @@ function renderTool(message, part, index) {
   const output = toolState.output ?? toolState.error ?? ""
   const outputLabel = toolState.error ? "Error" : "Output"
   const body = `${inputText ? `<div class="tool-detail-label">${inputLabel}</div><pre class="tool-detail">${esc(command ? `$ ${inputText}` : inputText)}</pre>` : ""}
+    ${shell?.options ? `<div class="tool-detail-label">Options</div><pre class="tool-detail">${esc(detailText(shell.options))}</pre>` : ""}
     ${output ? `<div class="tool-detail-label">${outputLabel}</div><pre class="tool-detail ${toolState.error ? "error" : ""}">${esc(detailText(output))}</pre>` : `<div class="tool-empty">${status === "running" ? "Running…" : "No output"}</div>`}`
   return `<details class="tool-block ${esc(status)}" data-part-key="${esc(key)}" ${state.expandedParts.has(key) ? "open" : ""}>
     <summary>
@@ -869,42 +870,62 @@ function appendMessageText(patch) {
   return true
 }
 
-function renderMessageParts(message) {
-  const parts = visibleMessageParts(message)
-  return parts.map((part, index) => {
-    if (part?.type === "text" && typeof part.text === "string") {
-      // Only assistant content has part IDs. Notices and errors share the assistant role.
-      if (message.info.role === "assistant" && part.id) {
-        return `<div class="message-text markdown" data-text-part="${esc(part.id)}">${renderMarkdown(part)}</div>`
-      }
-      return `<div class="message-text" data-text-part="${esc(part.id)}">${esc(part.text)}</div>`
+function renderMessagePart({ message, part, index }) {
+  if (part?.type === "text" && typeof part.text === "string") {
+    // Only assistant content has part IDs. Notices and errors share the assistant role.
+    if (message.info.role === "assistant" && part.id) {
+      return `<div class="message-text markdown" data-text-part="${esc(part.id)}">${renderMarkdown(part)}</div>`
     }
-    if (part?.type === "reasoning") return renderReasoning(message, part, index)
-    if (part?.type === "tool") return renderTool(message, part, index)
-    if (part?.type === "patch") return renderPatchPart(message, part, index)
-    if (part?.type === "file") return renderFilePart(part)
-    return ""
-  }).filter(Boolean).join("")
+    return `<div class="message-text" data-text-part="${esc(part.id)}">${esc(part.text)}</div>`
+  }
+  if (part?.type === "reasoning") return renderReasoning(message, part, index)
+  if (part?.type === "tool") return renderTool(message, part, index)
+  if (part?.type === "patch") return renderPatchPart(message, part, index)
+  if (part?.type === "file") return renderFilePart(part)
+  return ""
+}
+
+function renderMessageRole(info) {
+  const role = info.role || "assistant"
+  const mode = info.agent || info.mode || ""
+  const model = role === "assistant" ? info.modelID || info.model?.modelID || "" : ""
+  const provider = role === "assistant" ? info.providerID || info.model?.providerID || "" : ""
+  return `<div class="message-role${mode === "plan" ? " plan" : ""}">
+    <span class="message-role-name">${esc(titleCase(role))}</span>
+    ${mode ? `<span class="message-separator">·</span><span class="message-mode">${esc(titleCase(mode))}</span>` : ""}
+    ${model ? `<span class="message-separator">·</span><span class="message-model">${esc(model)}</span>` : ""}
+    ${provider ? `<span class="message-separator">·</span><span class="message-provider">${esc(provider)}</span>` : ""}
+  </div>`
+}
+
+function renderActivity(items, previousRole = "") {
+  // Parallel tools can finish out of order and change the group's first item.
+  const open = items.some(({ message, part, index }) => state.expandedActivity.has(partKey(message, part, index)))
+  const body = items.map((item, index) => {
+    if (item.message === items[index - 1]?.message) return renderMessagePart(item)
+    const role = renderMessageRole(item.message.info || item.message)
+    const header = role === previousRole ? "" : role
+    previousRole = role
+    return header + renderMessagePart(item)
+  }).join("")
+  return `<details class="activity-group" ${open ? "open" : ""}>
+    <summary>${activitySummary(items)}</summary>
+    <div class="message-parts">${body}</div>
+  </details>`
 }
 
 function renderMessages() {
   if (state.loadingMessages && !state.messages.length) return `<div class="empty">Loading conversation…</div>`
   if (!state.messages.length) return `<div class="empty">No messages yet.</div>`
-  return `<div class="messages">${state.messages.map((message) => {
-    const info = message?.info || message
-    const role = info?.role || "assistant"
-    const mode = info?.agent || info?.mode || ""
-    const plan = mode === "plan"
-    const model = role === "assistant" ? info?.modelID || info?.model?.modelID || "" : ""
-    const provider = role === "assistant" ? info?.providerID || info?.model?.providerID || "" : ""
-    const metadata = `<span class="message-role-name">${esc(titleCase(role))}</span>
-      ${mode ? `<span class="message-separator">·</span><span class="message-mode">${esc(titleCase(mode))}</span>` : ""}
-      ${model ? `<span class="message-separator">·</span><span class="message-model">${esc(model)}</span>` : ""}
-      ${provider ? `<span class="message-separator">·</span><span class="message-provider">${esc(provider)}</span>` : ""}`
-    const parts = renderMessageParts(message)
+  return `<div class="messages">${messageRows(state.messages).map(({ info, blocks }) => {
+    if (blocks.length === 1 && blocks[0].length > 1) return renderActivity(blocks[0])
+    const role = info.role || "assistant"
+    const plan = (info.agent || info.mode) === "plan"
+    const metadata = renderMessageRole(info)
+    const parts = blocks.map((items) => items.length > 1 ? renderActivity(items, metadata) : renderMessagePart(items[0])).join("")
     if (!parts) return ""
     return `<article class="message ${esc(role)}${plan ? " plan" : ""}">
-      <div class="message-role">${metadata}</div>
+      ${metadata}
       <div class="message-parts">${parts}</div>
     </article>`
   }).join("")}</div>`
@@ -2990,15 +3011,22 @@ app.addEventListener("paste", (event) => {
 })
 
 app.addEventListener("toggle", (event) => {
-  const details = event.target.closest("details[data-part-key]")
-  if (!details) return
-  const key = details.dataset.partKey
+  const details = event.target
+  // Restoring an open tool inside a closed group must not pause auto-scroll.
+  if (details.open && details.closest(".activity-group:not([open])")) return
+  const action = details.open ? "add" : "delete"
+  if (details.matches("details.activity-group")) {
+    for (const item of details.querySelectorAll("[data-part-key]")) state.expandedActivity[action](item.dataset.partKey)
+  } else if (details.matches("details[data-part-key]")) {
+    const key = details.dataset.partKey
+    state.expandedParts[action](key)
+    // Keep an open standalone tool visible if it joins a group on completion.
+    if (details.matches(".tool-block, .thought-block") && !details.closest(".activity-group")) state.expandedActivity[action](key)
+  } else return
   if (details.open) {
-    state.expandedParts.add(key)
     state.followMessages = false
     if (details.dataset.diffMessage) loadDiff(details.dataset.diffMessage)
   } else {
-    state.expandedParts.delete(key)
     state.followMessages = isNearBottom()
   }
   updateScrollToLatestButton()

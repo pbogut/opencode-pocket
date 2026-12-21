@@ -1,6 +1,6 @@
-const CACHE = "opencode-pocket-v65"
+const CACHE = "opencode-pocket-v66"
 const ACK_CACHE = "opencode-pocket-notification-acks-v1"
-const ASSETS = ["/", "/styles.css", "/app.js", "/agent-sort.js", "/dictation-worklet.js", "/event-stream.js", "/form-state.js", "/hex-dictation.js", "/markdown.js", "/markdown-it.mjs", "/model-state.js", "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/terminal-state.js", "/manifest.webmanifest", "/icon.svg"]
+const ASSETS = ["/", "/styles.css", "/app.js", "/agent-sort.js", "/dictation-worklet.js", "/event-stream.js", "/form-state.js", "/hex-dictation.js", "/markdown.js", "/markdown-it.mjs", "/message-groups.js", "/model-state.js", "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/terminal-state.js", "/manifest.webmanifest", "/icon.svg"]
 const acknowledgedCompletions = new Set()
 self.addEventListener("install", (event) => event.waitUntil(Promise.all([
   self.skipWaiting(),

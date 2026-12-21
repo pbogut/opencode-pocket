@@ -9,6 +9,7 @@ import icon from "../public/icon.svg" with { type: "file" }
 import index from "../public/index.html" with { type: "file" }
 import manifest from "../public/manifest.webmanifest" with { type: "file" }
 import markdown from "../public/markdown.js" with { type: "file" }
+import messageGroups from "../public/message-groups.js" with { type: "file" }
 import modelState from "../public/model-state.js" with { type: "file" }
 import notificationState from "../public/notification-state.js" with { type: "file" }
 import permissionState from "../public/permission-state.js" with { type: "file" }
@@ -29,6 +30,7 @@ export const publicAssets = new Map([
   ["manifest.webmanifest", manifest],
   ["markdown-it.mjs", markdownIt],
   ["markdown.js", markdown],
+  ["message-groups.js", messageGroups],
   ["model-state.js", modelState],
   ["notification-state.js", notificationState],
   ["permission-state.js", permissionState],

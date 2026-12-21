@@ -102,8 +102,9 @@ button { color: inherit; }
 .select-instance-button { min-height: 44px; display: inline-flex; align-items: center; gap: 9px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 14px; color: var(--text); font-weight: 700; cursor: pointer; }
 .select-instance-button span { font-size: 18px; line-height: 1; }
 .messages { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 18px; }
-.message { --message-mode-color: var(--accent); border: 1px solid var(--line); background: var(--surface); border-radius: 16px; padding: 12px 13px; }
-.message.plan { --message-mode-color: #d18a68; }
+.message { border: 1px solid var(--line); background: var(--surface); border-radius: 16px; padding: 12px 13px; }
+.message, .message-role { --message-mode-color: var(--accent); }
+.message.plan, .message-role.plan { --message-mode-color: #d18a68; }
 .message.user { margin-left: 18%; border-left: 2px solid var(--message-mode-color); background: #1d2230; }
 .message-role { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin-bottom: 6px; color: var(--muted); font-size: 11px; letter-spacing: .03em; }
 .message-role-name { letter-spacing: .06em; }
@@ -112,6 +113,13 @@ button { color: inherit; }
 .message-provider { opacity: .72; }
 .message-separator { opacity: .55; }
 .message-parts { display: flex; flex-direction: column; gap: 10px; }
+.messages > .activity-group { padding-inline: 14px; }
+.activity-group > summary { display: flex; align-items: baseline; gap: 8px; min-height: 36px; padding: 9px 0; color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-wrap: balance; list-style: none; cursor: pointer; }
+.activity-group .message-role { margin-bottom: 0; }
+.activity-group > summary::-webkit-details-marker { display: none; }
+.activity-group > summary::before { content: "+"; }
+.activity-group[open] > summary::before { content: "−"; }
+.activity-group > summary:is(:hover, :focus-visible) { color: var(--accent); }
 .message-text { white-space: pre-wrap; word-break: break-word; line-height: 1.48; font-size: 14px; }
 .markdown { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
 .markdown :is(p, ul, ol, blockquote, pre, hr, .table-scroll) { margin: .75em 0; }
