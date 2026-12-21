@@ -5,8 +5,8 @@ A mobile-first web control surface for OpenCode. It talks to OpenCode's HTTP API
 Current features:
 
 - discovers OpenCode's local shared server and private standalone servers reported by the CLI plugin
-- keeps sessions and requests isolated by OpenCode instance
-- shows working, retry, idle, blocked, and offline states in the toolbar summary and instance drawer
+- keeps sessions and requests isolated by OpenCode server
+- shows working, retry, idle, blocked, and offline states in the toolbar summary and sidebar
 - receives live conversation updates and shows history, reasoning, tool details, and diffs
 - answers typed forms and permission requests
 - sends follow-up prompts and aborts running sessions
@@ -15,7 +15,7 @@ Current features:
 - selects OpenCode modes and models, including image-capability checks
 - shows current context usage and cumulative session cost in the conversation actions menu
 - accepts browser voice dictation when supported
-- preserves drafts per instance and session
+- preserves drafts per server and session
 - installs as a PWA and delivers background Web Push or ntfy blocker and completion notifications
 - supports keeping OpenCode on localhost so only Pocket needs to be exposed to your phone
 
@@ -149,10 +149,10 @@ In Herdr, the plugin uses `HC_TERMINAL_ID` to look up the terminal's space and t
 
 When synchronization is active:
 
-- the TUI-selected session is marked `In TUI`
+- the conversation header shows `Following` and the terminal name
 - opening a terminal card follows its current root session without changing the terminal
 - a terminal on its home screen shows a disabled `Home` card
-- the session drawer lists the 10 newest root sessions in the terminal's directory. Selecting or creating a session there switches that terminal
+- `Recent sessions` in the conversation menu lists the 10 newest root sessions in the terminal's directory. Selecting or creating a session there switches that terminal
 - TUI navigation updates Pocket only while Pocket is following that terminal
 - returning a followed TUI to its home screen returns Pocket to the empty conversation landing
 - other terminals update their markers without taking over Pocket navigation
@@ -160,15 +160,22 @@ When synchronization is active:
 
 ## Using Pocket
 
-Opening Pocket without a session selected shows the empty conversation landing. Use `Select instance` or the menu button to open the instance drawer. The drawer shows one card per connected terminal, representing its active root session. Servers without a connected terminal have one card for their newest root session. Cards without an available session remain visible but cannot be opened. Cards can be sorted by path, recency, or status.
+Pocket opens the sidebar on startup when no conversation is selected. Tap a tab or swipe across the tab strip. Pocket remembers your choice in this browser. The default is **Terminals** when a terminal is connected, otherwise **Sessions**.
+
+- **Terminals** shows one card per connected terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. Sort by path, recency, or status.
+- **Sessions** opens conversations independently of terminal navigation. Each server shows its 10 newest root sessions first. Use `Show more` or search all available root sessions by title or directory. Tap `+` beside a server to create a conversation in its default directory.
+
+For example, open a coding terminal under **Terminals** to follow it from your phone. Then open a chat under **Sessions**. The header now says `Independent`, and changing sessions on the PC leaves the chat open on your phone. Anyone viewing the same conversation still sees its messages.
+
+Reloading the page preserves your selection. Opening a conversation link in a fresh tab follows a terminal if exactly one matches. Notification links open independently.
 
 From a conversation:
 
-- open the instance drawer with the menu button or a swipe from the left edge
-- use the drawer refresh button to refresh sessions, statuses, questions, and permissions for known instances
+- open the sidebar with the menu button or a swipe from the left edge
+- use the refresh button to refresh sessions, statuses, questions, and permissions for known servers
 - read green `idle`, yellow `working` or `retry`, red `blocked`, and gray `offline` status indicators
-- tap the right-aligned `N blocked` button to open the next active session needing an answer; repeated taps cycle through blocked sessions
-- open the session drawer to switch sessions or create one. Without a connected terminal, the drawer lists the server's 10 newest root sessions and creates sessions in the current session's directory when available
+- tap `N blocked` to cycle through conversations that need an answer. Each opens independently, and the toolbar counts a session once even if two terminals show it
+- use `Recent sessions` to switch or create a session. While independent, this lists the server's 10 newest root sessions and creates sessions in the current session's directory when available
 - select an OpenCode mode in the composer; the selection is used for subsequent prompts
 - open the model picker to search connected providers and select a model for the current session and mode
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
@@ -179,7 +186,7 @@ From a conversation:
 
 Dictation appends interim and final speech to the current draft and never sends automatically. Sending a message or changing sessions stops recognition. Android uses non-continuous recognition, and microphone denial or recognition failures appear as a toast.
 
-The instance drawer's Settings button opens notification controls and the quick message editor. Each quick message has a name, prompt, and OpenCode mode. Quick messages are stored in `localStorage`, so they persist across browser restarts but remain local to that browser and Pocket origin. A quick message whose mode is unavailable in the current session remains visible but cannot be sent.
+The sidebar's Settings button opens notification controls and the quick message editor. Each quick message has a name, prompt, and OpenCode mode. Quick messages are stored in `localStorage`, so they persist across browser restarts but remain local to that browser and Pocket origin. A quick message whose mode is unavailable in the current session remains visible but cannot be sent.
 
 Model selections are tracked independently for each server, session, and mode. An unsent browser selection remains local to that browser. Pocket follows the current session's agent and model, and associates real user prompts with the provider step that received them. Synthetic continuation messages do not replace a browser selection.
 
@@ -198,12 +205,12 @@ OpenCode Pocket :8787
        |
  localhost only
        |
-OpenCode instances
+OpenCode servers
 ```
 
 Keep Pocket and OpenCode bound to `127.0.0.1`, then expose Pocket with Tailscale Serve. This is the recommended architecture and avoids exposing OpenCode's powerful API directly to the LAN or internet. A manually configured `OPENCODE_URL` is not restricted to loopback, so secure any remote OpenCode server separately.
 
-After opening the HTTPS Pocket URL, install the PWA, open the instance drawer, and use its Settings button to open notification settings. Enable notifications for that device, then choose whether to receive blockers, completed tasks, or both. Blockers cover questions and permission requests. Completion notifications apply to successful root-session transitions from working or retrying to idle; child sessions and sessions ending in error do not produce them.
+After opening the HTTPS Pocket URL, install the PWA, open the sidebar, and use its Settings button to open notification settings. Enable notifications for that device, then choose whether to receive blockers, completed tasks, or both. Blockers cover questions and permission requests. Completion notifications apply to successful root-session transitions from working or retrying to idle; child sessions and sessions ending in error do not produce them.
 
 Pocket supports Web Push and ntfy as independent notification destinations. Each browser stores its own blocker and completion choices. Configuring an ntfy topic makes that destination available; enable it and choose its events in the notification panel. This lets a phone use ntfy while a laptop uses browser notifications. Pocket clears ntfy blocker notifications after the question or permission is resolved. Opening a completed session in a visible Pocket window clears its ntfy and Web Push completion notifications; a background window leaves them in place. Web Push blockers are suppressed while any Pocket window is visible. Notification text is generic on the lock screen; tapping it opens the affected session.
 
