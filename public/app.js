@@ -5,7 +5,7 @@ import { composerModel, conversationUsage, isStaleObservation, latestModels, rec
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
-import { connectedTerminal, recentRootSessions, selectionPending, terminalCards, terminalRootId } from "./terminal-state.js"
+import { connectedTerminal, recentRootSessions, routeTerminal, selectionPending, terminalCards, terminalRootId } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
 
@@ -25,7 +25,7 @@ const savedModelSelections = loadModelSelections()
 const savedQuickMessages = loadQuickMessages()
 const initialRoute = routeFromHash()
 const notificationRoute = new URLSearchParams(location.search).get("notification") === "1"
-if (notificationRoute) history.replaceState(null, "", `${location.pathname}${location.hash}`)
+if (notificationRoute) history.replaceState({ instanceId: initialRoute.instanceId, terminalId: "" }, "", `${location.pathname}${location.hash}`)
 const initialFollow = savedFollow(initialRoute)
 
 const state = {
@@ -83,7 +83,7 @@ const state = {
   scrollingToLatest: false,
   scrollToLatestTimer: null,
   follow: initialFollow,
-  directFollowInstanceId: initialRoute.sessionId && !notificationRoute && !initialFollow ? initialRoute.instanceId : "",
+  directFollowInstanceId: initialRoute.sessionId && !initialFollow ? initialRoute.instanceId : "",
   pendingTuiSelection: null,
   expandedParts: new Set(),
   notificationsOpen: false,
@@ -200,11 +200,11 @@ function routeHash(instanceId = "", sessionId = "") {
 }
 
 function savedFollow(route) {
-  return history.state?.instanceId === route.instanceId && history.state.terminalId ? history.state : null
+  return history.state?.instanceId === route.instanceId ? history.state : null
 }
 
 function followTerminal(instanceId, terminalId, pending = null) {
-  state.follow = terminalId ? { instanceId, terminalId } : null
+  state.follow = instanceId ? { instanceId, terminalId: terminalId || "" } : null
   state.directFollowInstanceId = ""
   state.pendingTuiSelection = pending
 }
@@ -284,8 +284,8 @@ function sessionContains(instanceId, ancestorId, sessionId) {
 
 function connectedTui(instance) {
   if (!instance || state.routeInstanceId !== instance.id) return null
-  const selected = state.follow?.instanceId === instance.id ? state.follow.terminalId : ""
-  return connectedTerminal(instance, selected, state.routeSessionId, state.sessionsById)
+  if (!state.follow && state.directFollowInstanceId !== instance.id) return null
+  return routeTerminal(instance, state.follow, state.routeSessionId, state.sessionsById)
 }
 
 function isSessionInTui(instance, sessionId) {
@@ -1723,8 +1723,8 @@ function updateAgentNavigation() {
 }
 
 function sessionDirectory(instance, tui) {
-  if (!instance?.terminals?.some((terminal) => terminal.connected)) return undefined
-  return tui?.directory || sessionFor(instance.id, state.routeSessionId)?.directory || ""
+  if (!tui) return undefined
+  return tui.directory || sessionFor(instance.id, state.routeSessionId)?.directory || ""
 }
 
 function renderSessionDrawer(directory) {

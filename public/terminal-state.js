@@ -16,6 +16,15 @@ export function connectedTerminal(instance, terminalId = "", sessionId = "", ses
   return matching.length === 1 ? matching[0] : null
 }
 
+// Only a bare conversation link may infer a terminal. An empty terminal ID
+// in browser history records an explicit choice to stay independent.
+export function routeTerminal(instance, navigation, sessionId, sessions) {
+  if (!instance) return null
+  if (!navigation) return connectedTerminal(instance, "", sessionId, sessions)
+  if (navigation.instanceId !== instance.id || !navigation.terminalId) return null
+  return connectedTerminal(instance, navigation.terminalId)
+}
+
 export function terminalRootId(terminal, sessions, instanceId) {
   if (terminal.route !== "session") return ""
   if (Array.isArray(sessions)) sessions = indexSessions(sessions)

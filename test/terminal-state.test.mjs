@@ -1,6 +1,6 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { connectedTerminal, recentRootSessions, selectionPending, terminalCards } from "../public/terminal-state.js"
+import { connectedTerminal, recentRootSessions, routeTerminal, selectionPending, terminalCards } from "../public/terminal-state.js"
 import { indexSessions } from "../public/event-stream.js"
 
 test("pending selection yields to an acknowledgement or a superseding terminal route, including a return to the original session", () => {
@@ -50,6 +50,18 @@ test("a root URL can only infer a terminal when its entire session family matche
   assert.equal(connectedTerminal(instance, "a", "root", sessions), child)
   child.connected = false
   assert.equal(connectedTerminal(instance, "a", "root", sessions), null)
+})
+
+test("choosing Sessions keeps the same conversation independent even with one matching terminal", () => {
+  const terminal = { instanceNonce: "t", connected: true, route: "session", sessionId: "chat" }
+  const instance = { id: "shared", terminals: [terminal] }
+  const independent = { instanceId: "shared", terminalId: "" }
+  assert.equal(routeTerminal(instance, null, "chat"), terminal)
+  assert.equal(routeTerminal(instance, independent, "chat"), null)
+  assert.equal(routeTerminal(instance, { ...independent, terminalId: "t" }, "chat"), terminal)
+  assert.equal(routeTerminal(instance, { instanceId: "other", terminalId: "t" }, "chat"), null)
+  terminal.sessionId = "coding"
+  assert.equal(routeTerminal(instance, independent, "coding"), null)
 })
 
 test("home and unresolved routes never borrow another session on the server", () => {
