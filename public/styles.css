@@ -207,7 +207,6 @@ body.changes-open { overflow: hidden; }
 .drawer-tabs button[aria-selected="true"] { background: var(--accent); color: var(--bg); }
 .drawer-tabs button span { font-size: 11px; font-variant-numeric: tabular-nums; }
 .drawer-panel { min-height: 0; flex: 1; display: flex; flex-direction: column; }
-.drawer-panel p { margin: 10px 14px 0; color: var(--muted); font-size: 12px; text-align: center; }
 .agent-drawer-content { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 6px 14px calc(18px + env(safe-area-inset-bottom)); }
 .agent-drawer-content .agent-list { padding: 0; }
 .server-sessions + .server-sessions { margin-top: 16px; }

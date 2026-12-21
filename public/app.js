@@ -1402,7 +1402,6 @@ function renderConversationShell(empty = false, offline = false) {
           <button type="button" role="tab" id="sessions-tab" data-drawer-tab="sessions" aria-controls="drawer-panel">${SESSION_ICON}Sessions <span></span></button>
         </div>
         <div class="drawer-panel" role="tabpanel" id="drawer-panel">
-          <p data-drawer-hint></p>
           <div class="model-search-wrap" hidden><input type="search" data-session-search placeholder="Search sessions" autocomplete="off" aria-label="Search sessions by title or directory"></div>
           <div class="agent-drawer-content" data-agent-drawer-content></div>
         </div>
@@ -1797,9 +1796,6 @@ function updateAgentNavigation() {
     }
   }
   overlay.querySelector("#drawer-panel").setAttribute("aria-labelledby", `${tab}-tab`)
-  overlay.querySelector("[data-drawer-hint]").textContent = sessions
-    ? "Open a session without switching terminals."
-    : "Follow a terminal and switch sessions together."
   search.parentElement.hidden = !sessions
   const drawerHtml = sessions ? renderServerSessions(instances, search.value) : renderAgentList(terminals)
   if (state.renderedAgentNavigation !== drawerHtml) {
@@ -1869,8 +1865,8 @@ function updateSessionsView() {
   const tui = connectedTui(instance)
   const directory = sessionDirectory(instance, tui)
   overlay.querySelector("[data-sessions-summary]").textContent = tui
-    ? `Switch ${terminalName(instance, tui)} · ${directory}`
-    : `${instanceTitle(instance)} · Independent`
+    ? `${terminalName(instance, tui)} · ${directory}`
+    : instanceTitle(instance)
   const html = renderSessionDrawer(directory)
   if (state.renderedSessions !== html) {
     content.innerHTML = html
@@ -1942,12 +1938,10 @@ function updateConversation(session) {
   const status = statusFor(session)
   app.querySelector("[data-session-title]").textContent = titleFor(session)
   const tui = connectedTui(instance)
-  const mode = tui
-    ? `${state.pendingTuiSelection ? "Syncing" : "Following"} ${terminalName(instance, tui)}`
-    : `Independent · ${instanceTitle(instance)}`
+  const label = tui ? terminalName(instance, tui) : instanceTitle(instance)
   const meta = app.querySelector("[data-session-meta]")
-  meta.title = `${mode} · ${session.directory || session.id}`
-  meta.innerHTML = `${tui ? TERMINAL_ICON : SESSION_ICON}<span class="context-label">${esc(mode)}</span><span class="context-directory"><bdi dir="ltr">${esc(session.directory || session.id)}</bdi></span>`
+  meta.title = `${tui ? "Terminal" : "Server"}: ${label} · ${session.directory || session.id}`
+  meta.innerHTML = `${tui ? TERMINAL_ICON : SESSION_ICON}<span class="context-label">${esc(label)}</span><span class="context-directory"><bdi dir="ltr">${esc(session.directory || session.id)}</bdi></span>`
   updateConversationUsage(session)
   const badge = app.querySelector("[data-session-status]")
   badge.textContent = status.label

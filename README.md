@@ -149,7 +149,7 @@ In Herdr, the plugin uses `HC_TERMINAL_ID` to look up the terminal's space and t
 
 When synchronization is active:
 
-- the conversation header shows `Following` and the terminal name
+- the conversation header shows a terminal icon and the terminal name
 - opening a terminal card follows its current root session without changing the terminal
 - a terminal on its home screen shows a disabled `Home` card
 - `Recent sessions` in the conversation menu lists the 10 newest root sessions in the terminal's directory. Selecting or creating a session there switches that terminal
@@ -165,7 +165,7 @@ Pocket opens the sidebar on startup when no conversation is selected. Tap a tab 
 - **Terminals** shows one card per connected terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. Sort by path, recency, or status.
 - **Sessions** opens conversations independently of terminal navigation. Each server shows its 10 newest root sessions first. Use `Show more` or search all available root sessions by title or directory. Tap `+` beside a server to create a conversation in its default directory.
 
-For example, open a coding terminal under **Terminals** to follow it from your phone. Then open a chat under **Sessions**. The header now says `Independent`, and changing sessions on the PC leaves the chat open on your phone. Anyone viewing the same conversation still sees its messages.
+For example, open a coding terminal under **Terminals** to follow it from your phone. Then open a chat under **Sessions**. The header now shows a chat icon and the server name. Changing sessions on the PC leaves the chat open on your phone. Anyone viewing the same conversation still sees its messages.
 
 Reloading the page preserves your selection. Opening a conversation link in a fresh tab follows a terminal if exactly one matches. Notification links open independently.
 
