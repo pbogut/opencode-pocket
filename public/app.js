@@ -2397,9 +2397,8 @@ function finishAgentSwipe(open) {
   drawer?.style.removeProperty("transform")
   backdrop?.style.removeProperty("opacity")
   agentSwipe = null
-  if (open) setAgentDrawerOpen(true)
-  else if (state.agentDrawerOpen) setAgentDrawerOpen(false)
-  else if (overlay) {
+  if (open !== state.agentDrawerOpen) setAgentDrawerOpen(open)
+  else if (!open && overlay) {
     overlay.hidden = true
     document.body.classList.remove("agent-drawer-open")
   }
@@ -2409,6 +2408,12 @@ app.addEventListener("pointerdown", (event) => {
   const edge = event.target.closest("[data-agent-swipe-edge]")
   const overlay = event.target.closest("[data-agent-drawer-overlay]")
   if (!event.isPrimary || !["touch", "pen"].includes(event.pointerType)) return
+  if (event.target.closest("[data-session-search]")) return
+  const tabs = event.target.closest(".drawer-tabs")
+  if (tabs) {
+    agentSwipe = { mode: "tabs", tabs, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY }
+    return
+  }
   const mode = state.agentDrawerOpen && overlay ? "close" : "open"
   if (mode === "open" && (!edge || !state.routeSessionId || state.agentDrawerOpen || state.changesOpen || state.sessionsOpen)) return
   if (mode === "close" && !overlay) return
@@ -2417,6 +2422,11 @@ app.addEventListener("pointerdown", (event) => {
 
 app.addEventListener("pointermove", (event) => {
   if (!agentSwipe || event.pointerId !== agentSwipe.pointerId) return
+  if (agentSwipe.mode === "tabs") {
+    // Capture on the tab strip so a swipe doesn't also click the starting tab.
+    if (agentSwipe.tabs.isConnected && Math.abs(event.clientX - agentSwipe.startX) > 10) agentSwipe.tabs.setPointerCapture(event.pointerId)
+    return
+  }
   const dx = Math.max(0, agentSwipe.mode === "open" ? event.clientX - agentSwipe.startX : agentSwipe.startX - event.clientX)
   const dy = Math.abs(event.clientY - agentSwipe.startY)
   agentSwipe.dx = dx
@@ -2444,6 +2454,13 @@ app.addEventListener("pointermove", (event) => {
 
 app.addEventListener("pointerup", (event) => {
   if (!agentSwipe || event.pointerId !== agentSwipe.pointerId) return
+  if (agentSwipe.mode === "tabs") {
+    const dx = event.clientX - agentSwipe.startX
+    const dy = event.clientY - agentSwipe.startY
+    agentSwipe = null
+    if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(dy)) selectDrawerTab(dx < 0 ? "sessions" : "terminals")
+    return
+  }
   const elapsed = Math.max(1, performance.now() - agentSwipe.startedAt)
   const distance = agentSwipe.mode === "close" ? agentSwipe.width * 0.15 : agentSwipe.width * 0.3
   const crossedThreshold = agentSwipe.active && (agentSwipe.dx >= distance || (agentSwipe.dx >= 32 && agentSwipe.dx / elapsed >= 0.35))
@@ -2452,7 +2469,9 @@ app.addEventListener("pointerup", (event) => {
 })
 
 app.addEventListener("pointercancel", (event) => {
-  if (agentSwipe?.pointerId === event.pointerId) finishAgentSwipe(agentSwipe.mode === "close")
+  if (agentSwipe?.pointerId !== event.pointerId) return
+  if (agentSwipe.mode === "tabs") agentSwipe = null
+  else finishAgentSwipe(agentSwipe.mode === "close")
 })
 
 function openSessionCard(instanceId, sessionId, terminalId) {
