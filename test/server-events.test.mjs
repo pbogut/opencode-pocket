@@ -13,10 +13,15 @@ test("one Pocket stream follows the latest conversation and repairs missed relay
   let emit
   const upstream = Bun.serve({
     hostname: "127.0.0.1", port: 0,
-    fetch(request) {
+    async fetch(request) {
       const { pathname, searchParams } = new URL(request.url)
       if (pathname === "/api/info") return Response.json({ version: "2.0.29" })
       if (pathname === "/api/session") return Response.json({ data: sessions })
+      if (pathname === "/api/session/b" && request.method === "PATCH") {
+        assert.deepEqual(await request.json(), { archived: true })
+        sessions[1].time = { archived: 123 }
+        return new Response(null, { status: 204 })
+      }
       if (pathname === "/api/session/b") return Response.json({ data: sessions[1] })
       if (pathname === "/api/event") {
         return new Response(new ReadableStream({
@@ -97,6 +102,11 @@ test("one Pocket stream follows the latest conversation and repairs missed relay
     const update = await until((value) => value.sessions)
     assert.deepEqual(update.sessions.map((session) => session.id), ["b"])
     assert.equal(update.sessions[0].title, "renamed")
+    const archive = await fetch(`${url}/api/instances/${state.instances[0].id}/sessions/b/archive`, { method: "POST", signal })
+    assert.equal(archive.status, 200)
+    const archived = await until((value) => value.sessions?.some((session) => session.time?.archived))
+    assert.deepEqual(archived.sessions.map((session) => [session.instanceId, session.id, session.time.archived]), [[state.instances[0].id, "b", 123]])
+    assert.equal(archived.instances[0].sessionCount, 1)
     await events.return()
   } finally {
     child.kill()

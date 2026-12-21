@@ -566,6 +566,19 @@ export class OpenCodeBridge extends EventEmitter {
     return session
   }
 
+  async archiveSession(sid) {
+    if (!this.sessions.has(sid)) throw Object.assign(new Error("Session not found"), { statusCode: 404 })
+    await this.request(`/api/session/${encodeURIComponent(sid)}`, {
+      method: "PATCH", body: JSON.stringify({ archived: true }),
+    })
+    // The update returns 204. Check the result even if the event stream missed it.
+    this.changed("session", sid)
+    await this.refreshSession(sid)
+    if (this.sessions.get(sid)?.time?.archived == null) {
+      throw Object.assign(new Error("OpenCode did not confirm the archive. Check that your version supports archiving."), { statusCode: 409 })
+    }
+  }
+
   async sendMessage(sid, text, agent = "", images = [], model = null) {
     if (agent) await this.switchAgent(sid, agent)
     if (model) await this.request(`/api/session/${encodeURIComponent(sid)}/model`, {

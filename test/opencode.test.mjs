@@ -104,6 +104,16 @@ test("archive and restore events update the session immediately and supersede st
   assert.deepEqual(states, [3, undefined, undefined])
 })
 
+test("an unsupported archive request leaves the session visible", async () => {
+  const bridge = new OpenCodeBridge({})
+  const session = { id: "ses_1", title: "Keep me" }
+  bridge.sessions.set(session.id, session)
+  bridge.request = async (path, options) => options?.method === "PATCH" ? null : { data: session }
+  await assert.rejects(bridge.archiveSession(session.id), /did not confirm/)
+  assert.equal(bridge.snapshot().sessions[0].title, session.title)
+  assert.equal(bridge.snapshot().sessions[0].time?.archived, undefined)
+})
+
 test("a session deleted during its metadata read cannot reappear", async () => {
   const bridge = new OpenCodeBridge({})
   let resolve

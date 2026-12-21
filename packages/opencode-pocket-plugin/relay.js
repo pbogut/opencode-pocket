@@ -25,6 +25,9 @@ export async function relayRequest(context, method, url, body, signal) {
   if (match) {
     const sessionID = decodeURIComponent(match[1])
     const action = match[2] || ""
+    if (method === "PATCH" && !action && body.archived === true) {
+      return client.session.update({ sessionID, archived: true }, options)
+    }
     if (method === "GET") {
       if (!action) return { data: await client.session.get({ sessionID }, options) }
       if (action === "message") return client.message.list({ sessionID, ...query, ...(query.limit ? { limit: Number(query.limit) } : {}) }, options)

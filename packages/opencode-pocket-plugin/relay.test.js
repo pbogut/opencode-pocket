@@ -1,6 +1,15 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { startRelay } from "./relay.js"
+import { relayRequest, startRelay } from "./relay.js"
+
+test("archive only updates the session named in the relay path", async () => {
+  const updates = []
+  const context = { location: {}, client: { session: { update(input) { updates.push(input) } } } }
+  const url = new URL("http://localhost/api/session/ses_1")
+  await relayRequest(context, "PATCH", url, { sessionID: "other", archived: true, title: "Ignored" })
+  assert.deepEqual(updates, [{ sessionID: "ses_1", archived: true }])
+  await assert.rejects(relayRequest(context, "PATCH", url, { title: "Ignored" }), /Unknown relay operation/)
+})
 
 test("relay uses the connected client, authenticates calls, and targets its own terminal", async () => {
   let session

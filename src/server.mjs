@@ -333,6 +333,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true })
     }
 
+    match = path.match(/^\/api\/instances\/([^/]+)\/sessions\/([^/]+)\/archive$/)
+    if (match && req.method === "POST") {
+      await manager.bridge(decodeURIComponent(match[1])).archiveSession(decodeURIComponent(match[2]))
+      return json(res, 200, { ok: true })
+    }
+
     match = path.match(/^\/api\/instances\/([^/]+)\/sessions\/([^/]+)\/abort$/)
     if (match && req.method === "POST") {
       await manager.bridge(decodeURIComponent(match[1])).abortSession(decodeURIComponent(match[2]))
