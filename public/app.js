@@ -1756,6 +1756,7 @@ function setAgentDrawerOpen(open) {
   }
   updateAgentNavigation()
   if (open) app.querySelector('[data-drawer-tab][aria-selected="true"]')?.focus({ preventScroll: true })
+  else app.querySelector(".agent-drawer-button")?.focus({ preventScroll: true })
 }
 
 function selectDrawerTab(tab) {
@@ -1779,7 +1780,8 @@ function updateAgentNavigation() {
   if (overlay.hidden) return
 
   const terminals = cards.filter((card) => card.terminalId)
-  const tab = state.drawerTab || (terminals.length ? "terminals" : "sessions")
+  const search = overlay.querySelector("[data-session-search]")
+  const tab = state.drawerTab || (terminals.length && document.activeElement !== search ? "terminals" : "sessions")
   const sessions = tab === "sessions"
   const counts = {
     terminals: terminals.length,
@@ -1790,12 +1792,14 @@ function updateAgentNavigation() {
     button.setAttribute("aria-selected", String(selected))
     button.tabIndex = selected ? 0 : -1
     button.querySelector("span").textContent = counts[button.dataset.drawerTab]
+    if (selected && document.activeElement?.matches("[data-drawer-tab]") && document.activeElement !== button) {
+      button.focus({ preventScroll: true })
+    }
   }
   overlay.querySelector("#drawer-panel").setAttribute("aria-labelledby", `${tab}-tab`)
   overlay.querySelector("[data-drawer-hint]").textContent = sessions
     ? "Open a session without switching terminals."
     : "Follow a terminal and switch sessions together."
-  const search = overlay.querySelector("[data-session-search]")
   search.parentElement.hidden = !sessions
   const drawerHtml = sessions ? renderServerSessions(instances, search.value) : renderAgentList(terminals)
   if (state.renderedAgentNavigation !== drawerHtml) {
@@ -2683,6 +2687,17 @@ app.addEventListener("toggle", (event) => {
 }, true)
 
 app.addEventListener("keydown", (event) => {
+  if (state.agentDrawerOpen && event.key === "Tab") {
+    const controls = [...app.querySelectorAll(".agent-drawer :is(button, input, select):not(:disabled, [tabindex='-1'])")]
+      .filter((control) => !control.closest("[hidden]"))
+    const start = event.shiftKey ? controls.at(-1) : controls[0]
+    const end = event.shiftKey ? controls[0] : controls.at(-1)
+    if (start && (document.activeElement === end || !controls.includes(document.activeElement))) {
+      event.preventDefault()
+      start.focus()
+    }
+    return
+  }
   const tab = event.target.closest("[data-drawer-tab]")
   if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
     event.preventDefault()
