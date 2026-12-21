@@ -14,7 +14,7 @@ Current features:
 - cycles directly through active sessions blocked on questions or permissions
 - selects OpenCode modes and models, including image-capability checks
 - shows current context usage and cumulative session cost in the conversation actions menu
-- accepts browser voice dictation when supported
+- transcribes speech with local Hex or the browser's Web Speech API
 - preserves drafts per server and session
 - installs as a PWA and delivers background Web Push or ntfy blocker and completion notifications
 - supports keeping OpenCode on localhost so only Pocket needs to be exposed to your phone
@@ -28,7 +28,7 @@ Current features:
 
 The installed Arch package contains a standalone executable and does not require Bun or Node.js at runtime.
 
-Voice dictation additionally requires the browser Web Speech API. The microphone button is hidden when that API is unavailable.
+For local dictation, run [Hex](https://github.com/anomalyco/hex) with a speech model loaded under the same user as Pocket. Pocket discovers its [streaming API](https://github.com/anomalyco/hex/blob/dev/docs/streams.md) automatically. The browser needs microphone access and Web Audio worklets. Browsers with the Web Speech API can also dictate without Hex.
 
 Install Pocket's dependencies:
 
@@ -193,10 +193,14 @@ From a conversation:
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
 - attach images from the picker or paste screenshots into the composer; remove unwanted previews before sending
 - open the changes view to inspect changed turns and load file diffs on demand
-- tap the microphone button for live dictation when the browser supports the Web Speech API
+- tap the microphone to dictate and tap again to finish
 - press Send with an empty composer to choose a quick message, or hold Send to replace the current draft; choosing one switches to its configured mode and sends it
 
-Dictation appends interim and final speech to the current draft and never sends automatically. Sending a message or changing sessions stops recognition. Android uses non-continuous recognition, and microphone denial or recognition failures appear as a toast.
+Pocket records on the device where you tap the microphone. It streams audio to the Pocket server for transcription with Hex's current model and language. This leaves the desktop microphone, recording overlay and clipboard alone. Models that support live previews show words as you speak.
+
+If Hex is unavailable or busy when you start, Pocket uses the browser's speech recognition where supported. The browser may send audio to a remote service. Android uses non-continuous recognition in this mode. If Hex disconnects during dictation, Pocket keeps the draft and shows an error. It never switches engines mid-recording.
+
+Dictation appends text to the draft and never sends automatically. Editing the draft, sending or switching sessions cancels dictation. Switching apps stops active recording. If you already tapped Stop, Pocket lets Hex finish the transcript for the original draft.
 
 The sidebar's Settings button opens notification controls and the quick message editor. Each quick message has a name, prompt, and OpenCode mode. Quick messages are stored in `localStorage`, so they persist across browser restarts but remain local to that browser and Pocket origin. A quick message whose mode is unavailable in the current session remains visible but cannot be sent.
 

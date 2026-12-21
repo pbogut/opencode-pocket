@@ -5,6 +5,7 @@ import { composerModel, conversationUsage, isStaleObservation, latestModels, rec
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
+import { canRecordAudio, hexAvailable, HexRecorder } from "./hex-dictation.js"
 import { connectedTerminal, isListedSession, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
@@ -2154,6 +2155,7 @@ function updateEmptyConversation() {
 }
 
 function render() {
+  if (speechDictation && (state.serverOffline || !sessionFor(state.routeInstanceId, state.routeSessionId))) stopDictation(true)
   if (state.serverOffline) {
     state.agentDrawerOpen = false
     document.body.classList.remove("changes-open", "sessions-open", "agent-drawer-open", "model-open", "quick-messages-open")
@@ -2434,17 +2436,23 @@ function restoreComposerFocus(reveal = false) {
 }
 
 let speechDictation = null
+let hexSupported = false
+let dictationSupportTimer
 
 function speechRecognitionConstructor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition
 }
 
+async function checkDictationSupport() {
+  hexSupported = await hexAvailable()
+  updateDictationButton()
+}
+
 function updateDictationButton() {
   const button = app.querySelector("[data-dictate]")
   if (!button) return
-  const supported = Boolean(speechRecognitionConstructor())
-  const active = supported && speechDictation?.key === conversationKey()
-  button.hidden = !supported
+  const active = speechDictation?.key === conversationKey()
+  button.hidden = !active && !hexSupported && !speechRecognitionConstructor()
   button.classList.toggle("recording", active)
   button.setAttribute("aria-pressed", String(active))
   button.setAttribute("aria-label", active ? "Stop dictation" : "Start dictation")
@@ -2473,38 +2481,69 @@ function applyDictationTranscript(current) {
   const before = current.prefix && transcript && !/\s$/.test(current.prefix) ? " " : ""
   const after = current.suffix && transcript && !/^\s|^[,.;!?]/.test(current.suffix) ? " " : ""
   current.textarea.value = `${current.prefix}${before}${transcript}${after}${current.suffix}`
+  current.value = current.textarea.value
   const cursor = current.prefix.length + before.length + transcript.length
   current.textarea.setSelectionRange(cursor, cursor)
   resizeComposerTextarea(current.textarea)
   current.textarea.dispatchEvent(new Event("input", { bubbles: true }))
 }
 
-function startDictation() {
+async function startDictation() {
   const Recognition = speechRecognitionConstructor()
   const textarea = app.querySelector("[data-composer] textarea")
-  if (!Recognition || !textarea || speechDictation) return
-  const recognition = new Recognition()
+  if (!textarea || textarea.readOnly || speechDictation) return
   const end = textarea.value.length
   const android = /Android/i.test(navigator.userAgent)
   const current = {
-    recognition,
     key: conversationKey(),
     textarea,
     prefix: textarea.value,
+    value: textarea.value,
     suffix: "",
-    android,
     finalTranscript: "",
     interimTranscript: "",
     previousResultWasFinalOnly: false,
     aborted: false,
   }
   speechDictation = current
+  textarea.focus({ preventScroll: true })
+  textarea.setSelectionRange(end, end)
+  beginComposerReveal(textarea)
+  updateDictationButton()
+
+  function onend(message) {
+    if (speechDictation !== current) return
+    speechDictation = null
+    updateDictationButton()
+    if (message) showToast(message)
+  }
+
+  if (canRecordAudio()) {
+    current.recognition = new HexRecorder({
+      ontext(text) {
+        if (speechDictation !== current || !textarea.isConnected || current.key !== conversationKey()) return
+        current.finalTranscript = text
+        applyDictationTranscript(current)
+      },
+      onend,
+    })
+    const handled = await current.recognition.start()
+    if (handled || speechDictation !== current) return
+  }
+  if (!Recognition) return onend("Dictation unavailable")
+  let recognition
+  try {
+    recognition = current.recognition = new Recognition()
+  } catch {
+    return onend("Could not start dictation")
+  }
   recognition.continuous = !android
   recognition.interimResults = true
   recognition.maxAlternatives = 1
   recognition.lang = navigator.language || "en-US"
   recognition.onresult = (event) => {
-    if (speechDictation !== current || !textarea.isConnected || current.key !== conversationKey()) return stopDictation(true)
+    if (speechDictation !== current) return
+    if (!textarea.isConnected || current.key !== conversationKey()) return stopDictation(true)
     let finalTranscript = ""
     let interimTranscript = ""
     const firstChanged = event.resultIndex ?? Math.max(0, event.results.length - 1)
@@ -2530,20 +2569,11 @@ function startDictation() {
       : event.error === "no-speech" ? "No speech detected" : `Dictation failed: ${event.error}`
     showToast(message)
   }
-  recognition.onend = () => {
-    if (speechDictation === current) speechDictation = null
-    updateDictationButton()
-  }
-  textarea.focus({ preventScroll: true })
-  textarea.setSelectionRange(end, end)
-  beginComposerReveal(textarea)
-  updateDictationButton()
+  recognition.onend = () => onend()
   try {
     recognition.start()
   } catch (error) {
-    speechDictation = null
-    updateDictationButton()
-    showToast(error.message || "Could not start dictation")
+    onend(error.message || "Could not start dictation")
   }
 }
 
@@ -2893,6 +2923,7 @@ app.addEventListener("input", (event) => {
     return
   }
   if (input.matches("[data-composer] textarea")) {
+    if (speechDictation?.textarea === input && speechDictation.value !== input.value) stopDictation(true)
     resizeComposerTextarea(input)
     const key = conversationKey()
     if (input.value) state.messageDrafts.set(key, input.value)
@@ -3664,6 +3695,8 @@ function receiveState(event) {
 }
 
 function suspendEventStream() {
+  clearInterval(dictationSupportTimer)
+  if (!speechDictation?.recognition?.stopping) stopDictation(true)
   eventStream.disconnect()
   streamId = ""
   watchedConversation = ""
@@ -3674,6 +3707,10 @@ function suspendEventStream() {
 
 function resumeEventStream() {
   if (document.visibilityState !== "visible" || !eventStream.connect()) return
+  if (!speechRecognitionConstructor() && canRecordAudio()) {
+    checkDictationSupport()
+    dictationSupportTimer = setInterval(checkDictationSupport, 15_000)
+  }
   scheduleStateRecovery()
   acknowledgeVisibleCompletion()
 }

@@ -1,7 +1,9 @@
 import agentSort from "../public/agent-sort.js" with { type: "file" }
 import app from "../public/app.js" with { type: "file" }
+import dictationWorklet from "../public/dictation-worklet.js" with { type: "file" }
 import eventStream from "../public/event-stream.js" with { type: "file" }
 import formState from "../public/form-state.js" with { type: "file" }
+import hexDictation from "../public/hex-dictation.js" with { type: "file" }
 import icon from "../public/icon.svg" with { type: "file" }
 import index from "../public/index.html" with { type: "file" }
 import manifest from "../public/manifest.webmanifest" with { type: "file" }
@@ -16,8 +18,10 @@ import terminalState from "../public/terminal-state.js" with { type: "file" }
 export const publicAssets = new Map([
   ["agent-sort.js", agentSort],
   ["app.js", app],
+  ["dictation-worklet.js", dictationWorklet],
   ["event-stream.js", eventStream],
   ["form-state.js", formState],
+  ["hex-dictation.js", hexDictation],
   ["icon.svg", icon],
   ["index.html", index],
   ["manifest.webmanifest", manifest],

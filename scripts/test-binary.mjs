@@ -47,6 +47,7 @@ try {
 
   const assets = [
     "/", "/index.html", "/styles.css", "/app.js", "/agent-sort.js", "/event-stream.js", "/model-state.js",
+    "/dictation-worklet.js", "/hex-dictation.js",
     "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/terminal-state.js", "/sw.js",
     "/manifest.webmanifest", "/icon.svg",
   ]

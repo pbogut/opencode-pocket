@@ -5,6 +5,7 @@ import { readFile, stat } from "node:fs/promises"
 import { extname, join, normalize } from "node:path"
 import { fileURLToPath } from "node:url"
 import { loadConfig } from "./config.mjs"
+import { HexDictation } from "./hex.mjs"
 import { InstanceManager } from "./instances.mjs"
 import { loadPluginToken } from "./plugin-token.mjs"
 import { Notifications } from "./notifications.mjs"
@@ -14,6 +15,7 @@ import { StateClient, indexState, sseEvent } from "./sse-client.mjs"
 import { MessageStream } from "./message-stream.mjs"
 
 const config = loadConfig()
+const dictation = new HexDictation()
 const pluginToken = await loadPluginToken(config)
 const manager = new InstanceManager({ ...config, pluginToken })
 const notifications = new Notifications(config)
@@ -40,7 +42,7 @@ function json(res, status, data) {
   res.end(body)
 }
 
-async function bodyJson(req, maxBytes = 1_000_000) {
+async function readBody(req, maxBytes) {
   const chunks = []
   let size = 0
   for await (const chunk of req) {
@@ -48,9 +50,14 @@ async function bodyJson(req, maxBytes = 1_000_000) {
     if (size > maxBytes) throw Object.assign(new Error("Request body too large"), { statusCode: 413 })
     chunks.push(chunk)
   }
-  if (chunks.length === 0) return {}
+  return Buffer.concat(chunks)
+}
+
+async function bodyJson(req, maxBytes = 1_000_000) {
+  const body = await readBody(req, maxBytes)
+  if (!body.length) return {}
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"))
+    return JSON.parse(body.toString("utf8"))
   } catch {
     throw Object.assign(new Error("Request body must be valid JSON"), { statusCode: 400 })
   }
@@ -208,6 +215,28 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && path === "/api/state") {
       return json(res, 200, manager.snapshot())
+    }
+    if (req.method === "GET" && path === "/api/dictation") {
+      return json(res, 200, { available: await dictation.available() })
+    }
+    const speech = path.match(/^\/api\/dictation\/(start|audio|heartbeat|finish|cancel)$/)
+    if (req.method === "POST" && speech) {
+      const key = req.headers["x-pocket-dictation"]
+      const action = speech[1]
+      if (!key || req.headers["sec-fetch-site"] === "cross-site") return json(res, 403, { error: "Forbidden" })
+      if (action === "start") return json(res, 200, { id: await dictation.start() })
+      if (action === "cancel") {
+        await dictation.cancel(key)
+        return json(res, 200, { ok: true })
+      }
+      let audio
+      if (action === "audio") {
+        if (req.headers["content-type"] !== "application/octet-stream") return json(res, 415, { error: "Expected PCM audio" })
+        audio = await readBody(req, 256 * 1024)
+        if (!audio.length || audio.length % 2) return json(res, 400, { error: "Invalid PCM audio" })
+      }
+      const result = await dictation.send(key, action, audio)
+      return result ? json(res, 200, result) : json(res, 409, { error: "Dictation interrupted" })
     }
     if (req.method === "POST" && path === "/api/refresh") {
       await manager.refresh()
@@ -405,12 +434,14 @@ function forceShutdown() {
 function shutdown() {
   if (shuttingDown) return forceShutdown()
   shuttingDown = true
+  const cancelled = dictation.close()
   manager.stop()
   clearTimeout(reloadTimer)
   publicWatcher?.close()
   for (const client of sseClients.values()) client.end()
   sseClients.clear()
-  server.close((error) => {
+  server.close(async (error) => {
+    await cancelled
     clearTimeout(forceShutdownTimer)
     process.exit(error ? 1 : 0)
   })
