@@ -219,8 +219,12 @@ body.changes-open { overflow: hidden; }
 .server-count { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .server-heading .icon-button { padding: 0; height: 40px; font-size: 22px; color: var(--accent); }
 .server-heading [data-rename-server] { display: grid; place-items: center; min-width: 36px; border: 0; background: transparent; color: var(--muted); }
-.server-heading svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.server-heading svg, .session-row svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .server-heading button:disabled { opacity: .5; cursor: default; }
+.session-row { position: relative; min-width: 0; }
+.session-row .agent-card { padding-right: 48px; gap: 8px; }
+.session-row .icon-button { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.session-row .icon-button:is(:hover, :focus-visible) { color: var(--accent); background: var(--surface-2); }
 .more-sessions { width: 100%; margin-top: 8px; color: var(--accent); font-size: 13px; }
 @media (max-width: 380px) {
   .agent-drawer-header h2 { font-size: 15px; }
@@ -236,6 +240,8 @@ body.agent-drawer-open { overflow: hidden; }
 .server-dialog::backdrop { background: rgb(0 0 0 / .7); }
 .server-dialog form, .server-dialog fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0; padding: 0; min-width: 0; border: 0; }
 .server-dialog h2 { margin: 0; font-size: 18px; }
+#archive-session { overflow-wrap: anywhere; }
+#archive-description { font-size: 14px; }
 .server-dialog small { margin-top: -10px; color: var(--muted); overflow-wrap: anywhere; }
 .server-dialog label { min-width: 0; display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
 .server-dialog :is(input, select, textarea) { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 12px; color: var(--text); font-size: 16px; }

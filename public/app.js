@@ -1117,7 +1117,12 @@ function renderServerSessions(instances, query) {
     const cards = sessions.map((session) => {
       const status = instance.connected ? statusFor(session) : { label: "offline", className: "offline" }
       const time = prettyTime(session.time?.updated || session.time?.created)
-      return renderNavigationCard(instance, session, status, [[time, session.directory].filter(Boolean).join(" · ")])
+      return `<div class="session-row">
+        ${renderNavigationCard(instance, session, status, [[time, session.directory].filter(Boolean).join(" · ")])}
+        <button type="button" class="icon-button" data-archive-session="${esc(session.id)}" data-instance-id="${esc(instance.id)}" aria-label="Archive ${esc(titleFor(session))}" title="Archive session" ${instance.connected ? "" : "disabled"}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-10 4h6"/></svg>
+        </button>
+      </div>`
     }).join("")
     const disabled = !instance.connected || state.creatingSession || state.switchingSessionId
     return `<section class="server-sessions">
@@ -1429,6 +1434,7 @@ function renderConversationShell(empty = false, offline = false) {
             </div>
             <button type="button" class="conversation-action" data-open-sessions role="menuitem"><span>Recent sessions</span><small>Switch or create</small></button>
             <button type="button" class="conversation-action" data-open-changes role="menuitem" disabled><span>Git changes</span><small data-changes-menu-summary>No changes</small></button>
+            <button type="button" class="conversation-action" data-archive-session="${esc(state.routeSessionId)}" data-instance-id="${esc(state.routeInstanceId)}" role="menuitem"><span>Archive session</span></button>
           </div>
         </div>
       </div>
@@ -1475,6 +1481,21 @@ function renderConversationShell(empty = false, offline = false) {
           <button type="button" class="button" data-cancel-dialog>Cancel</button>
           <button class="button primary" type="submit">Save</button>
         </div>
+      </form>
+    </dialog>
+    <dialog class="server-dialog" data-archive-dialog aria-labelledby="archive-title" aria-describedby="archive-session archive-server archive-description">
+      <form data-archive-form>
+        <h2 id="archive-title">Archive session?</h2>
+        <strong id="archive-session"></strong>
+        <small id="archive-server"></small>
+        <div id="archive-description">OpenCode will hide this session from the list and keep its messages.</div>
+        <div class="dialog-error" role="alert"></div>
+        <fieldset>
+          <div class="dialog-actions">
+            <button type="button" class="button" data-cancel-dialog autofocus>Cancel</button>
+            <button type="submit" class="button primary">Archive</button>
+          </div>
+        </fieldset>
       </form>
     </dialog>
     <dialog class="server-dialog" data-create-dialog aria-labelledby="create-title">
@@ -2026,6 +2047,9 @@ function updateConversation(session) {
   const instance = instanceFor(state.routeInstanceId)
   const status = statusFor(session)
   app.querySelector("[data-session-title]").textContent = titleFor(session)
+  const archive = app.querySelector("[data-conversation-actions-menu] [data-archive-session]")
+  archive.disabled = !instance?.connected || !isListedSession(session)
+  archive.querySelector("span").textContent = session.time?.archived != null ? "Archived" : "Archive session"
   const tui = connectedTui(instance)
   const label = tui ? terminalName(instance, tui) : instanceTitle(instance)
   const meta = app.querySelector("[data-session-meta]")
@@ -2602,6 +2626,49 @@ async function switchSession(sessionId) {
   }
 }
 
+function openArchiveDialog(button) {
+  const { instanceId, archiveSession: sessionId } = button.dataset
+  const instance = instanceFor(instanceId)
+  const session = sessionFor(instanceId, sessionId)
+  if (!instance?.connected || !session || !isListedSession(session)) return
+  if (state.conversationActionsOpen) setConversationActionsOpen(false, true)
+  const dialog = app.querySelector("[data-archive-dialog]")
+  dialog.dataset.instanceId = instanceId
+  dialog.dataset.sessionId = sessionId
+  dialog.querySelector("#archive-session").textContent = titleFor(session)
+  dialog.querySelector("#archive-server").textContent = [instanceTitle(instance, true), session.directory].filter(Boolean).join(" · ")
+  dialog.querySelector('[role="alert"]').textContent = ""
+  dialog.showModal()
+}
+
+async function archiveSession(form) {
+  const dialog = form.closest("dialog")
+  const { instanceId, sessionId } = dialog.dataset
+  const actions = form.querySelector("fieldset")
+  if (actions.disabled) return
+  const submit = form.querySelector('[type="submit"]')
+  const errorBox = form.querySelector('[role="alert"]')
+  actions.disabled = true
+  submit.textContent = "Archiving…"
+  errorBox.textContent = ""
+  try {
+    await api(sessionApiPath(instanceId, sessionId, "archive"), { method: "POST" })
+    if (sessionFor(instanceId, sessionId)?.time?.archived == null) await loadSnapshot("/api/state")
+    if (!dialog.isConnected) return
+    dialog.close()
+    if (state.agentDrawerOpen) {
+      const heading = app.querySelector(`[data-toggle-server="${CSS.escape(instanceId)}"]`)
+      ;(heading || app.querySelector("[data-session-search]")).focus({ preventScroll: true })
+    }
+    showToast("Session archived")
+  } catch (error) {
+    errorBox.textContent = error.message
+  } finally {
+    actions.disabled = false
+    submit.textContent = "Archive"
+  }
+}
+
 function openNewSession(serverId) {
   if (state.creatingSession || state.switchingSessionId) return
   const instance = instanceFor(serverId || state.routeInstanceId)
@@ -2935,6 +3002,7 @@ app.addEventListener("keydown", (event) => {
 
 app.addEventListener("cancel", (event) => {
   if (state.creatingSession && event.target.matches("[data-create-dialog]")) event.preventDefault()
+  if (event.target.matches("[data-archive-dialog]") && event.target.querySelector("fieldset").disabled) event.preventDefault()
 }, true)
 
 app.addEventListener("change", (event) => {
@@ -3005,6 +3073,10 @@ app.addEventListener("click", async (event) => {
 
   if (target.hasAttribute("data-cancel-dialog")) {
     target.closest("dialog").close()
+    return
+  }
+  if (target.dataset.archiveSession) {
+    openArchiveDialog(target)
     return
   }
   if (target.dataset.renameServer) {
@@ -3355,6 +3427,11 @@ app.addEventListener("click", async (event) => {
 })
 
 app.addEventListener("submit", async (event) => {
+  if (event.target.matches("[data-archive-form]")) {
+    event.preventDefault()
+    await archiveSession(event.target)
+    return
+  }
   if (event.target.matches("[data-create-form]")) {
     event.preventDefault()
     await createAndOpenSession(event.target)
