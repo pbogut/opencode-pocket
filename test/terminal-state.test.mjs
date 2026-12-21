@@ -1,6 +1,6 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { connectedTerminal, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards } from "../public/terminal-state.js"
+import { connectedTerminal, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards } from "../public/terminal-state.js"
 import { indexSessions } from "../public/event-stream.js"
 
 test("pending selection yields to an acknowledgement or a superseding terminal route, including a return to the original session", () => {
@@ -107,4 +107,21 @@ test("the Sessions tab searches the whole server before limiting recent results"
   assert.deepEqual(serverSessionPage(sessions, "shared", " CHAT "), { sessions: [chat], remaining: 0 })
   assert.deepEqual(serverSessionPage(sessions, "shared", "/personal").sessions, [chat])
   assert.deepEqual(serverSessionPage(sessions, "shared", "unknown").sessions, [])
+})
+
+test("new sessions suggest distinct recent directories on the selected server only", () => {
+  const server = { id: "coding", path: { directory: "/home" } }
+  const current = { instanceId: "coding", id: "same", directory: "/code" }
+  const other = { ...current, instanceId: "chat", directory: "/other" }
+  const sessions = [
+    current, other, { ...current, id: "duplicate" },
+    { ...current, id: "child", parentId: "same", directory: "/child" },
+    { ...current, id: "latest", directory: "/code/new", time: { updated: 10 } },
+  ]
+  assert.deepEqual(newSessionDirectories(server, sessions, current, "/chosen"), {
+    directory: "/chosen", choices: ["/code/new", "/code", "/home"],
+  })
+  assert.equal(newSessionDirectories(server, sessions, current).directory, "/code")
+  assert.equal(newSessionDirectories(server, sessions, other).directory, "/home")
+  assert.deepEqual(newSessionDirectories({ id: "empty" }, sessions, current), { directory: "", choices: [] })
 })

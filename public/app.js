@@ -5,7 +5,7 @@ import { composerModel, conversationUsage, isStaleObservation, latestModels, rec
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
-import { connectedTerminal, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId } from "./terminal-state.js"
+import { connectedTerminal, newSessionDirectories, recentRootSessions, routeTerminal, selectionPending, serverSessionPage, terminalCards, terminalName, terminalRootId } from "./terminal-state.js"
 
 const app = document.querySelector("#app")
 
@@ -1459,6 +1459,22 @@ function renderConversationShell(empty = false, offline = false) {
         </div>
       </form>
     </dialog>
+    <dialog class="server-dialog" data-create-dialog aria-labelledby="create-title">
+      <form data-create-form>
+        <h2 id="create-title" tabindex="-1" autofocus>New session</h2>
+        <fieldset>
+          <div class="create-terminal" data-create-terminal hidden></div>
+          <label>Server<select name="server"></select></label>
+          <label>Working directory<textarea name="directory" rows="2" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label>
+          <div data-directory-choices></div>
+          <div class="dialog-error" role="alert"></div>
+          <div class="dialog-actions">
+            <button type="button" class="button" data-cancel-dialog>Cancel</button>
+            <button class="button primary" type="submit">Create session</button>
+          </div>
+        </fieldset>
+      </form>
+    </dialog>
     <div class="changes-overlay" data-changes-overlay hidden>
       <button type="button" class="changes-backdrop" data-close-changes aria-label="Close session changes"></button>
       <section class="changes-drawer" role="dialog" aria-modal="true" aria-labelledby="changes-title">
@@ -2565,24 +2581,85 @@ async function switchSession(sessionId) {
   }
 }
 
-async function createAndOpenSession(serverId) {
+function openNewSession(serverId) {
   if (state.creatingSession || state.switchingSessionId) return
-  const instanceId = serverId || state.routeInstanceId
-  const instance = instanceFor(instanceId)
-  if (!instance) return
-  // The sidebar's + belongs to a server, even while following one of its terminals.
+  const instance = instanceFor(serverId || state.routeInstanceId)
+  if (!instance?.connected) return showToast("Server unavailable")
+  // Only the conversation menu can create a session in the selected terminal.
   const tui = serverId ? null : connectedTui(instance)
-  const directory = serverId ? "" : sessionDirectory(instance, tui) ?? sessionFor(instanceId, state.routeSessionId)?.directory ?? ""
+  const dialog = app.querySelector("[data-create-dialog]")
+  const form = dialog.querySelector("form")
+  const terminal = form.querySelector("[data-create-terminal]")
+  form.dataset.terminalId = tui?.instanceNonce || ""
+  terminal.hidden = !tui
+  terminal.innerHTML = tui ? `${TERMINAL_ICON}${esc(terminalName(instance, tui))}` : ""
+  const { server, directory } = form.elements
+  server.innerHTML = state.snapshot.instances.map((item) =>
+    `<option value="${esc(item.id)}" ${item.connected ? "" : "disabled"}>${esc(instanceTitle(item, true))}</option>`
+  ).join("")
+  server.value = instance.id
+  server.disabled = directory.readOnly = Boolean(tui)
+  form.querySelector('[role="alert"]').textContent = ""
+  if (tui) {
+    directory.value = sessionDirectory(instance, tui)
+    if (!directory.value) return showToast("Terminal directory unavailable")
+    form.querySelector("[data-directory-choices]").innerHTML = ""
+  } else {
+    updateDirectoryChoices(form)
+  }
+  dialog.showModal()
+}
+
+function updateDirectoryChoices(form) {
+  const instance = instanceFor(form.elements.server.value)
+  const current = sessionFor(state.routeInstanceId, state.routeSessionId)
+  const remembered = state.serverPreferences.get(instance?.id)?.directory
+  const { directory, choices } = instance
+    ? newSessionDirectories(instance, state.snapshot.sessions, current, remembered)
+    : { directory: "", choices: [] }
+  form.elements.directory.value = directory
+  form.querySelector('[role="alert"]').textContent = ""
+  form.querySelector("[data-directory-choices]").innerHTML = choices.length
+    ? `<h3>Recent directories</h3>${choices.map((path) =>
+      `<button type="button" data-directory="${esc(path)}">${esc(path)}</button>`).join("")}`
+    : ""
+}
+
+async function createAndOpenSession(form) {
+  if (state.creatingSession || state.switchingSessionId) return
+  const instanceId = form.elements.server.value
+  const directory = form.elements.directory.value.trim()
+  const instance = instanceFor(instanceId)
+  const errorBox = form.querySelector('[role="alert"]')
+  if (!instance?.connected) {
+    errorBox.textContent = "Server unavailable."
+    return
+  }
+  const terminalId = form.dataset.terminalId
+  const tui = terminalId ? connectedTui(instance) : null
+  if (terminalId && (tui?.instanceNonce !== terminalId || sessionDirectory(instance, tui) !== directory)) {
+    errorBox.textContent = "The terminal changed. Reopen New session."
+    return
+  }
+  if (!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(directory) || /[\r\n]/.test(directory)) {
+    errorBox.textContent = "Enter an absolute directory path."
+    form.elements.directory.focus()
+    return
+  }
   const stillHere = navigationGuard()
+  const dialog = form.closest("dialog")
+  const submit = form.querySelector('[type="submit"]')
+  errorBox.textContent = ""
   state.creatingSession = true
-  if (serverId) updateAgentNavigation()
-  else updateSessionsView()
+  form.querySelector("fieldset").disabled = true
+  submit.textContent = "Creating…"
   try {
     const session = await api(`/api/instances/${encodeURIComponent(instanceId)}/sessions`, {
       method: "POST",
       body: JSON.stringify({ directory, terminalId: tui?.instanceNonce }),
     })
-    if (!stillHere()) return
+    if (!tui) saveServerPreference(instanceId, { directory: session.directory || directory })
+    if (!stillHere() || !dialog.isConnected) return
     if (!sessionFor(instanceId, session.id)) {
       const created = { ...session, instanceId }
       state.sessionsById.set(sessionKey(instanceId, session.id), created)
@@ -2591,7 +2668,8 @@ async function createAndOpenSession(serverId) {
     const selection = tui ? { instanceId, sessionId: session.id, routeSequence: tui.routeSequence } : null
     // A terminal report can arrive before the POST completes.
     followTerminal(instanceId, tui?.instanceNonce, selection)
-    if (serverId) setAgentDrawerOpen(false)
+    dialog.close()
+    if (state.agentDrawerOpen) setAgentDrawerOpen(false)
     else setSessionsOpen(false)
     if (selection && !selectionPending(connectedTui(instanceFor(instanceId)), selection)) {
       if (!reconcileTuiRoute()) render()
@@ -2599,11 +2677,13 @@ async function createAndOpenSession(serverId) {
     }
     navigateTo(instanceId, session.id)
   } catch (error) {
-    if (stillHere()) showToast(error.message)
+    if (stillHere()) errorBox.textContent = error.message
   } finally {
     state.creatingSession = false
-    if (serverId) updateAgentNavigation()
-    else updateSessionsView()
+    form.querySelector("fieldset").disabled = false
+    submit.textContent = "Create session"
+    updateAgentNavigation()
+    updateSessionsView()
   }
 }
 
@@ -2828,7 +2908,15 @@ app.addEventListener("keydown", (event) => {
   textarea.form.requestSubmit()
 })
 
+app.addEventListener("cancel", (event) => {
+  if (state.creatingSession && event.target.matches("[data-create-dialog]")) event.preventDefault()
+}, true)
+
 app.addEventListener("change", (event) => {
+  if (event.target.matches("[data-create-form] select")) {
+    updateDirectoryChoices(event.target.form)
+    return
+  }
   const imageInput = event.target.closest("[data-image-input]")
   if (imageInput) {
     addImageFiles([...imageInput.files])
@@ -3124,7 +3212,12 @@ app.addEventListener("click", async (event) => {
     return
   }
   if (target.hasAttribute("data-new-session")) {
-    await createAndOpenSession(target.dataset.instanceId)
+    openNewSession(target.dataset.instanceId)
+    return
+  }
+  if (target.hasAttribute("data-directory")) {
+    target.form.elements.directory.value = target.dataset.directory
+    target.form.querySelector('[role="alert"]').textContent = ""
     return
   }
   if (target.dataset.switchSession) {
@@ -3227,6 +3320,11 @@ app.addEventListener("click", async (event) => {
 })
 
 app.addEventListener("submit", async (event) => {
+  if (event.target.matches("[data-create-form]")) {
+    event.preventDefault()
+    await createAndOpenSession(event.target)
+    return
+  }
   if (event.target.matches("[data-rename-form]")) {
     event.preventDefault()
     const dialog = event.target.closest("dialog")

@@ -30,7 +30,7 @@ button { color: inherit; }
 .context-label, .context-directory { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .context-label { flex: none; max-width: calc(100% - 24px); font-weight: 600; }
 .context-directory { color: var(--muted); direction: rtl; text-align: left; }
-.drawer-tabs svg, [data-session-meta] svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.drawer-tabs svg, [data-session-meta] svg, .create-terminal svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .conversation-topbar .topbar-row > .icon-button { min-width: 36px; height: 36px; border-radius: 10px; padding: 7px 9px; }
 .icon-button, .button { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 10px 12px; cursor: pointer; }
 .icon-button { min-width: 42px; }
@@ -227,12 +227,20 @@ body.changes-open { overflow: hidden; }
 body.agent-drawer-open { overflow: hidden; }
 .server-dialog { width: min(100%, 520px); max-width: 100%; max-height: 90dvh; margin: auto auto 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); border: 1px solid var(--line); border-bottom: 0; border-radius: 22px 22px 0 0; color: var(--text); background: var(--bg); overscroll-behavior: contain; }
 .server-dialog::backdrop { background: rgb(0 0 0 / .7); }
-.server-dialog form { display: grid; gap: 16px; }
+.server-dialog form, .server-dialog fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0; padding: 0; min-width: 0; border: 0; }
 .server-dialog h2 { margin: 0; font-size: 18px; }
 .server-dialog small { margin-top: -10px; color: var(--muted); overflow-wrap: anywhere; }
 .server-dialog label { min-width: 0; display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
-.server-dialog input, .server-dialog select { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 12px; color: var(--text); font-size: 16px; }
-.server-dialog :is(input, select):focus { outline: 1px solid var(--accent); }
+.server-dialog :is(input, select, textarea) { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 12px; color: var(--text); font-size: 16px; }
+.server-dialog :is(input, select, textarea):focus { outline: 1px solid var(--accent); }
+.server-dialog textarea { resize: vertical; field-sizing: content; min-height: 48px; max-height: 25dvh; overflow-wrap: anywhere; }
+.server-dialog select:disabled { opacity: 1; }
+.create-terminal:not([hidden]) { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: 14px; overflow-wrap: anywhere; }
+.dialog-error { color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
+.dialog-error:empty, [data-directory-choices]:empty { display: none; }
+[data-directory-choices] { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; }
+[data-directory-choices] h3 { margin: 0; color: var(--muted); font-size: 13px; font-weight: 400; }
+[data-directory] { width: 100%; min-height: 44px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--accent); text-align: left; font-size: 14px; overflow-wrap: anywhere; cursor: pointer; }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .dialog-actions button { min-height: 44px; }
 @keyframes agent-drawer-in { from { transform: translateX(-18px); opacity: .75; } }
