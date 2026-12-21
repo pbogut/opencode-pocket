@@ -911,7 +911,7 @@ function renderMessageRole(info) {
   const provider = role === "assistant" ? info.providerID || info.model?.providerID || "" : ""
   const ref = model ? modelRef(info) : null
   const variant = ref?.variant || (ref && catalogModel(ref)?.variants.length ? "default" : "")
-  return `<div class="message-role${mode === "plan" ? " plan" : ""}">
+  return `<div class="message-role" data-mode="${esc(mode)}">
     <span class="message-role-name">${esc(titleCase(role))}</span>
     ${mode ? `<span class="message-separator">·</span><span class="message-mode">${esc(titleCase(mode))}</span>` : ""}
     ${model ? `<span class="message-separator">·</span><span class="message-model">${esc(model)}</span>` : ""}
@@ -944,11 +944,11 @@ function renderMessages() {
   return `<div class="messages">${messageRows(state.messages).map(({ info, blocks }) => {
     if (blocks.length === 1 && blocks[0].activity) return renderActivity(blocks[0].activity)
     const role = info.role || "assistant"
-    const plan = (info.agent || info.mode) === "plan"
+    const mode = info.agent || info.mode
     const metadata = renderMessageRole(info)
     const parts = blocks.map((block) => block.activity ? renderActivity(block.activity, metadata) : renderMessagePart(block)).join("")
     if (!parts) return ""
-    return `<article class="message ${esc(role)}${plan ? " plan" : ""}">
+    return `<article class="message ${esc(role)}" data-mode="${esc(mode)}">
       ${metadata}
       <div class="message-parts">${parts}</div>
     </article>`
@@ -1276,7 +1276,7 @@ function notificationSupport() {
 function renderQuickMessageSettings() {
   const modes = state.agents.map((agent) => agent.name)
   const items = state.quickMessages.length ? `<div class="quick-message-rows">${state.quickMessages.map((item, index) => `<div class="quick-message-row">
-    <span><strong>${esc(item.name)}</strong><small class="quick-message-mode ${item.mode === "plan" ? "plan" : "default"}">${esc(titleCase(item.mode))}</small></span>
+    <span><strong>${esc(item.name)}</strong><small class="quick-message-mode" data-mode="${esc(item.mode)}">${esc(titleCase(item.mode))}</small></span>
     <div class="quick-message-row-actions">
       <button type="button" class="icon-button" data-move-quick-message="up" data-quick-message-index="${index}" aria-label="Move ${esc(item.name)} up" ${index === 0 ? "disabled" : ""}>↑</button>
       <button type="button" class="icon-button" data-move-quick-message="down" data-quick-message-index="${index}" aria-label="Move ${esc(item.name)} down" ${index === state.quickMessages.length - 1 ? "disabled" : ""}>↓</button>
@@ -1291,7 +1291,7 @@ function renderQuickMessageSettings() {
       <div class="quick-message-editor-header"><strong>${edit.index < 0 ? "New quick message" : `Edit ${esc(state.quickMessages[edit.index]?.name || "quick message")}`}</strong></div>
       <label><span>Name</span><input name="name" value="${esc(edit.name)}" maxlength="100" required autocomplete="off"></label>
       <label><span>Message</span><textarea name="message" rows="3" maxlength="10000" required>${esc(edit.message)}</textarea></label>
-      <label><span>Mode</span><select name="mode" class="quick-message-mode ${edit.mode === "plan" ? "plan" : "default"}" required>${edit.mode ? "" : `<option value="" selected disabled>Select mode</option>`}${modeChoices.map((mode) => `<option value="${esc(mode)}" ${mode === edit.mode ? "selected" : ""}>${esc(titleCase(mode))}${modes.includes(mode) ? "" : " (unavailable)"}</option>`).join("")}</select></label>
+      <label><span>Mode</span><select name="mode" class="quick-message-mode" data-mode="${esc(edit.mode)}" required>${edit.mode ? "" : `<option value="" selected disabled>Select mode</option>`}${modeChoices.map((mode) => `<option value="${esc(mode)}" ${mode === edit.mode ? "selected" : ""}>${esc(titleCase(mode))}${modes.includes(mode) ? "" : " (unavailable)"}</option>`).join("")}</select></label>
       <div class="quick-message-editor-actions"><button type="button" class="button" data-cancel-quick-message>Cancel</button><button type="submit" class="button primary">${edit.index < 0 ? "Add" : "Save changes"}</button></div>
     </fieldset>
   </form>` : ""
@@ -1759,7 +1759,7 @@ function updateAgentSelector() {
   select.disabled = agents.length === 0 || state.switchingAgentSession === sessionKey
   const selected = state.selectedAgents.get(sessionKey)
   if (selected && agents.some((agent) => agent.name === selected)) select.value = selected
-  select.closest(".composer")?.classList.toggle("plan", select.value === "plan")
+  select.form.dataset.mode = select.value
   const currentIndex = agents.findIndex((agent) => agent.name === selected)
   const next = agents.length ? agents[(currentIndex + 1) % agents.length] : null
   cycle.hidden = agents.length < 2
@@ -1866,7 +1866,7 @@ function updateQuickMessagesSheet() {
     const available = quickMessageModeAvailable(item, agents)
     return `<button type="button" class="quick-message-choice" data-send-quick-message="${index}" ${available && state.quickMessageSending !== conversationKey() ? "" : "disabled"}>
       <span><strong>${esc(item.name)}</strong><small>${esc(item.message)}</small></span>
-      <em class="badge quick-message-mode ${item.mode === "plan" ? "plan" : "default"}${available ? "" : " attention"}">${esc(titleCase(item.mode))}${available ? "" : " unavailable"}</em>
+      <em class="badge quick-message-mode${available ? "" : " attention"}" data-mode="${esc(item.mode)}">${esc(titleCase(item.mode))}${available ? "" : " unavailable"}</em>
     </button>`
   }).join("") : `<div class="quick-message-empty"><p>No quick messages configured.</p><button type="button" class="button primary" data-open-quick-message-settings>Open Settings</button></div>`
   const html = `${warning}${choices}`
@@ -3059,10 +3059,7 @@ app.addEventListener("input", (event) => {
   const quickMessageEditor = input.closest("[data-quick-message-editor]")
   if (quickMessageEditor && ["name", "message", "mode"].includes(input.name)) {
     if (state.quickMessageEditor) state.quickMessageEditor[input.name] = input.value
-    if (input.name === "mode") {
-      input.classList.toggle("plan", input.value === "plan")
-      input.classList.toggle("default", input.value !== "plan")
-    }
+    if (input.name === "mode") input.dataset.mode = input.value
     return
   }
   if (input.matches("[data-composer] textarea")) {
