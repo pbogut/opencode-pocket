@@ -2,6 +2,13 @@ import { test } from "bun:test"
 import assert from "node:assert/strict"
 import { relayRequest, startRelay } from "./relay.js"
 
+test("single message reads use the session and message from the relay path", async () => {
+  const client = { session: { message: { get: (input) => input } } }
+  const url = new URL("http://localhost/api/session/ses_1/message/msg_2?sessionID=other")
+  const result = await relayRequest({ client, location: {} }, "GET", url)
+  assert.deepEqual(result, { data: { sessionID: "ses_1", messageID: "msg_2" } })
+})
+
 test("archive only updates the session named in the relay path", async () => {
   const updates = []
   const context = { location: {}, client: { session: { update(input) { updates.push(input) } } } }

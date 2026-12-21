@@ -200,6 +200,7 @@ From a conversation:
 - choose thinking effort next to the model name when the model offers variants. Select `default` to clear the override. Each assistant reply shows the variant used for that reply
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
 - attach images from the picker or paste screenshots into the composer; remove unwanted previews before sending
+- tap an image in a Markdown reply to open it at full size
 - assistant activity starts collapsed. The summary counts actions and distinct files changed. A spinner marks the current tool or `Thinking`. Tap the summary to see each action, then tap `Changes` for file diffs or a command for its options and output. Commands you type with `!` and errors stay visible
 - open the changes view to inspect changed turns and load file diffs on demand
 - tap the microphone to dictate and tap again to finish
@@ -216,6 +217,8 @@ The sidebar's Settings button opens notification controls and the quick message 
 Model selections are tracked independently for each server, session, and mode. An unsent browser selection remains local to that browser. Pocket follows the current session's agent and model, and associates real user prompts with the provider step that received them. Synthetic continuation messages do not replace a browser selection.
 
 Image prompts support JPEG, PNG, WebP, and GIF. A message can contain up to four images, with a 5 MiB limit per image and a 10 MiB combined limit. The browser also limits unsent image drafts across all sessions in the current tab to 10 MiB. Images remain attached while switching sessions in the current browser tab, but unlike text drafts they are not stored across reloads. Models explicitly marked as lacking image input are unavailable while images are attached and cannot receive image prompts.
+
+For local OpenCode servers, Pocket previews Markdown images such as `![Screenshot](screenshots/result.png)` in assistant replies. Relative paths start in the session directory. Files must be inside that directory, `$TMPDIR/opencode` or `/tmp/<username>/opencode`, with no symlinks. Previews support JPEG, PNG, WebP and GIF up to 5 MiB each. Pocket shows the description if the file is missing and never fetches remote images.
 
 ## 4. Use Pocket on Android through Tailscale
 
@@ -326,6 +329,7 @@ PUT  /api/notifications/completed
 POST /api/instances/:instance/sessions
 GET  /api/instances/:instance/sessions/:session/messages
 POST /api/instances/:instance/sessions/:session/messages
+GET  /api/instances/:instance/sessions/:session/images/:part/:key
 GET  /api/instances/:instance/sessions/:session/changes
 GET  /api/instances/:instance/sessions/:session/diff?messageId=:message
 GET  /api/instances/:instance/sessions/:session/agents
@@ -347,6 +351,7 @@ Important request and response details:
 - `POST /api/refresh` refreshes known servers; service discovery polls independently
 - `POST .../sessions` accepts optional `{ "directory": "...", "terminalId": "..." }` and returns `201`. With a terminal ID, it creates and selects the session in that terminal's directory. Without a terminal ID, it leaves terminals alone
 - `GET .../messages?limit=N` defaults to 100 messages and caps the limit at 300
+- `GET .../images/:part/:key` returns a local image referenced in an assistant text part. Pocket looks up the image key in the parsed transcript and returns `404` if the image is unavailable.
 - `POST .../messages` accepts optional text and images as `{ "text": "...", "agent": "optional-mode", "model": { "providerID": "openai", "modelID": "gpt-5.6-sol", "variant": "optional" }, "images": [{ "mime": "image/png", "filename": "screen.png", "url": "data:image/png;base64,..." }] }` and returns `202`; at least text or one image is required
 - `GET .../models` returns sanitized metadata, including context limits, for connected, non-deprecated models; provider credentials, pricing, and model options are never exposed
 - `GET .../diff` requires the `messageId` query parameter

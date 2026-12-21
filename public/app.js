@@ -826,6 +826,32 @@ function renderFilePart(part) {
   return `<figure class="message-image"><img src="${esc(url)}" alt="${esc(filename)}" loading="lazy" decoding="async"><figcaption>${esc(filename)}</figcaption></figure>`
 }
 
+function renderReply(part) {
+  return renderMarkdown(part, sessionApiPath(state.routeInstanceId, state.routeSessionId, "images"))
+}
+
+app.addEventListener("error", ({ target }) => {
+  if (!target.matches(".markdown img")) return
+  const preview = target.closest(".image-link") || target
+  preview.replaceWith(document.createTextNode(target.alt))
+}, true)
+
+app.addEventListener("load", ({ target }) => {
+  if (!target.matches(".markdown img")) return
+  // An image inside an explicit Markdown link keeps its original destination.
+  const link = target.closest("a:not(.image-link)")
+  if (link) {
+    const full = document.createElement("a")
+    full.href = target.src
+    full.target = "_blank"
+    full.rel = "noopener noreferrer"
+    full.textContent = "Full size"
+    link.after(" ", full)
+  }
+  if (state.followMessages) scrollToLatest()
+  else updateScrollToLatestButton()
+}, true)
+
 function diffTotals(files) {
   return (Array.isArray(files) ? files : []).reduce((totals, file) => ({
     additions: totals.additions + Number(file.additions || 0),
@@ -880,7 +906,7 @@ function appendMessageText(patch) {
       if (!part.id) return false
       const node = app.querySelector(`[data-text-part="${CSS.escape(part.id)}"]`)
       if (!node) return false
-      if (node.matches(".markdown")) replaceMessageHtml(node, renderMarkdown(part))
+      if (node.matches(".markdown")) replaceMessageHtml(node, renderReply(part))
       else node.append(text)
       state.renderedMessages = ""
     }
@@ -893,7 +919,7 @@ function renderMessagePart({ message, part, index }) {
   if (part?.type === "text" && typeof part.text === "string") {
     // Only assistant content has part IDs. Notices and errors share the assistant role.
     if (message.info.role === "assistant" && part.id) {
-      return `<div class="message-text markdown" data-text-part="${esc(part.id)}">${renderMarkdown(part)}</div>`
+      return `<div class="message-text markdown" data-text-part="${esc(part.id)}">${renderReply(part)}</div>`
     }
     return `<div class="message-text" data-text-part="${esc(part.id)}">${esc(part.text)}</div>`
   }

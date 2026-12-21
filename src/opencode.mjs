@@ -456,6 +456,11 @@ export class OpenCodeBridge extends EventEmitter {
     return conversationMessages(await this.readTranscript(sid, limit), this.sessions.get(sid))
   }
 
+  async getMessage(sid, messageId) {
+    const { data } = await this.request(`/api/session/${encodeURIComponent(sid)}/message/${encodeURIComponent(messageId)}`)
+    if (data?.id === messageId) return conversationMessages([data], this.sessions.get(sid))[0]
+  }
+
   async listChangeTurns(sid) {
     const messages = await this.listMessages(sid, 300)
     const prompts = new Map()

@@ -31,6 +31,8 @@ export async function relayRequest(context, method, url, body, signal) {
     if (method === "GET") {
       if (!action) return { data: await client.session.get({ sessionID }, options) }
       if (action === "message") return client.message.list({ sessionID, ...query, ...(query.limit ? { limit: Number(query.limit) } : {}) }, options)
+      const message = action.match(/^message\/([^/]+)$/)
+      if (message) return { data: await client.session.message.get({ sessionID, messageID: decodeURIComponent(message[1]) }, options) }
       if (action === "diff") return { data: await client.session.diff({ sessionID, ...query }, options) }
     }
     if (method === "POST") {

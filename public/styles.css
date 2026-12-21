@@ -133,6 +133,8 @@ button { color: inherit; }
 .markdown :first-child { margin-top: 0; }
 .markdown :last-child { margin-bottom: 0; }
 .markdown a { color: var(--accent); text-underline-offset: .15em; }
+.markdown img { max-width: 100%; max-height: min(65vh, 520px); height: auto; vertical-align: middle; border-radius: 9px; }
+.markdown .image-link { cursor: zoom-in; }
 .markdown blockquote { border-left: 3px solid var(--line); padding-left: .85em; color: #c0c7d4; }
 .markdown hr { border: 0; border-top: 1px solid var(--line); }
 .markdown code { font: .9em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }

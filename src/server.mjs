@@ -13,6 +13,7 @@ import { MAX_MESSAGE_BODY_BYTES, validateImageModelSupport, validateMessageInput
 import { publicAssets } from "./public-assets.mjs"
 import { StateClient, indexState, sseEvent } from "./sse-client.mjs"
 import { MessageStream } from "./message-stream.mjs"
+import { readMarkdownImage } from "./markdown-image.mjs"
 
 const config = loadConfig()
 const dictation = new HexDictation()
@@ -330,6 +331,23 @@ const server = http.createServer(async (req, res) => {
       await bridge.sendMessage(sid, input.text, input.agent, input.images, input.model)
       messageStreams.get(JSON.stringify([instanceId, sid]))?.scheduleRefresh()
       return json(res, 202, { ok: true })
+    }
+
+    match = path.match(/^\/api\/instances\/([^/]+)\/sessions\/([^/]+)\/images\/([^/]+)\/([a-z0-9]{1,7})$/)
+    if (match && req.method === "GET") {
+      const [, iid, sid, partId, key] = match.map(decodeURIComponent)
+      const stream = messageStreams.get(JSON.stringify([iid, sid]))
+      const image = await readMarkdownImage(manager.get(iid), sid, partId, key, stream?.messages).catch(() => null)
+      if (!image) return json(res, 404, { error: "Image unavailable" })
+      res.writeHead(200, {
+        "Content-Type": image.mime,
+        "Content-Length": image.bytes.length,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      })
+      return res.end(image.bytes)
     }
 
     match = path.match(/^\/api\/instances\/([^/]+)\/sessions\/([^/]+)\/changes$/)
