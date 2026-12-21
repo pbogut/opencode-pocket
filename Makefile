@@ -50,12 +50,19 @@ verify: test check binary-test
 
 package: arch-package
 
+ARCH_MAKEPKG_FLAGS := --cleanbuild --force
+ifeq ($(SKIP_TESTS),1)
+ARCH_MAKEPKG_FLAGS += --nocheck
+else
 arch-package: verify
+endif
+
+arch-package:
 	@mkdir -p "$(ARCH_ROOT)/build" "$(ARCH_ROOT)/packages" "$(ARCH_ROOT)/sources" "$(ARCH_WORK_DIR)"
 	@rm -f "$(ARCH_ROOT)"/packages/opencode-pocket-git-*.pkg.tar.*
 	@install -m 644 "$(ARCH_PKGBUILD)" "$(ARCH_WORK_DIR)/PKGBUILD"
 	@tar --exclude='./.git' --exclude='./node_modules' --exclude='./dist' --transform='s,^\.,opencode-pocket,' -czf "$(ARCH_LOCAL_SOURCE)" .
-	@cd "$(ARCH_WORK_DIR)" && OPENCODE_POCKET_LOCAL_SOURCE=1 BUILDDIR="$(ARCH_ROOT)/build" PKGDEST="$(ARCH_ROOT)/packages" SRCDEST="$(ARCH_ROOT)/sources" $(MAKEPKG) --cleanbuild --force
+	@cd "$(ARCH_WORK_DIR)" && OPENCODE_POCKET_LOCAL_SOURCE=1 BUILDDIR="$(ARCH_ROOT)/build" PKGDEST="$(ARCH_ROOT)/packages" SRCDEST="$(ARCH_ROOT)/sources" $(MAKEPKG) $(ARCH_MAKEPKG_FLAGS)
 
 arch-install: arch-package
 	sudo pacman -U "$(ARCH_ROOT)"/packages/opencode-pocket-git-*.pkg.tar.zst

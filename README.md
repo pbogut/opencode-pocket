@@ -228,6 +228,8 @@ systemctl --user enable --now opencode-pocket
 
 `make arch-install` builds the package before installing it. To build without installing, use `make package`. Packages are written to `dist/arch/packages`. `make package` builds the current working tree through a temporary source archive and uses the active Bun from `PATH`, including a mise-managed installation. The resulting native package depends on `glibc`. The `-git` PKGBUILD declares Bun and Git as build dependencies when used directly or published to AUR, and defaults to the latest GitHub commit. `make arch-check` additionally validates the PKGBUILD and built package with `namcap`.
 
+By default, packaging runs `make verify` and the PKGBUILD's `check()` step. For a quick update after testing locally, run `SKIP_TESTS=1 make arch-install` or `SKIP_TESTS=1 make package` to skip both steps, including syntax checks and the binary smoke test.
+
 Inspect the service with:
 
 ```bash
