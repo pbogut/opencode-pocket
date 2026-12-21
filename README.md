@@ -195,7 +195,7 @@ From a conversation:
 - open the model picker to search connected providers and select a model for the current session and mode
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
 - attach images from the picker or paste screenshots into the composer; remove unwanted previews before sending
-- tap a summary such as `+ 3 commands, 1 edit, 2 reads` to see completed actions in order. Tap a command to inspect its options and output. Commands you type with `!`, single actions, running tools, errors and file changes stay visible
+- assistant activity starts collapsed. A spinner marks the current tool or `Thinking` beside the completed counts. Tap the summary to see each action, then tap a command for its options and output. Commands you type with `!`, errors and file changes stay visible
 - open the changes view to inspect changed turns and load file diffs on demand
 - tap the microphone to dictate and tap again to finish
 - press Send with an empty composer to choose a quick message, or hold Send to replace the current draft; choosing one switches to its configured mode and sends it

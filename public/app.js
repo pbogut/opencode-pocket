@@ -712,12 +712,12 @@ function detailText(value) {
 }
 
 function renderReasoning(message, part, index) {
+  const key = partKey(message, part, index)
+  if (!Number.isFinite(part.time?.end)) return `<div class="thought-line thinking" data-part-key="${esc(key)}">Thinking</div>`
   const text = typeof part.text === "string" ? part.text.trim() : ""
-  if (!Number.isFinite(part.time?.end)) return `<div class="thought-line thinking">Thinking</div>`
   const firstLine = text.split("\n").find((line) => line.trim())?.trim() || "Completed"
   const duration = durationLabel(part.time)
   const summary = `<span class="thought-summary"><strong>Thought:</strong> ${esc(firstLine)}</span>${duration ? `<span class="part-duration">${duration}</span>` : ""}`
-  const key = partKey(message, part, index)
   if (!text.includes("\n") && text.length <= 120) return `<div class="thought-line" data-part-key="${esc(key)}">${summary}</div>`
   return `<details class="thought-block" data-part-key="${esc(key)}" ${state.expandedParts.has(key) ? "open" : ""}>
     <summary>${summary}</summary>
@@ -901,7 +901,9 @@ function renderMessageRole(info) {
 }
 
 function renderActivity(items, previousRole = "") {
-  // Parallel tools can finish out of order and change the group's first item.
+  const { completed, active } = activitySummary(items)
+  const more = active.length > 1 ? ` +${active.length - 1} more` : ""
+  const live = active.length ? `<span class="activity-live"><span class="activity-ring" role="img" aria-label="In progress"></span>${esc(active.at(-1))}${more}</span>` : ""
   const open = items.some(({ message, part, index }) => state.expandedActivity.has(partKey(message, part, index)))
   const body = items.map((item, index) => {
     if (item.message === items[index - 1]?.message) return renderMessagePart(item)
@@ -911,7 +913,7 @@ function renderActivity(items, previousRole = "") {
     return header + renderMessagePart(item)
   }).join("")
   return `<details class="activity-group" ${open ? "open" : ""}>
-    <summary>${activitySummary(items)}</summary>
+    <summary><span>${completed}${completed && live ? ", " : ""}${live}</span></summary>
     <div class="message-parts">${body}</div>
   </details>`
 }
@@ -920,11 +922,11 @@ function renderMessages() {
   if (state.loadingMessages && !state.messages.length) return `<div class="empty">Loading conversation…</div>`
   if (!state.messages.length) return `<div class="empty">No messages yet.</div>`
   return `<div class="messages">${messageRows(state.messages).map(({ info, blocks }) => {
-    if (blocks.length === 1 && blocks[0].length > 1) return renderActivity(blocks[0])
+    if (blocks.length === 1 && blocks[0].activity) return renderActivity(blocks[0].activity)
     const role = info.role || "assistant"
     const plan = (info.agent || info.mode) === "plan"
     const metadata = renderMessageRole(info)
-    const parts = blocks.map((items) => items.length > 1 ? renderActivity(items, metadata) : renderMessagePart(items[0])).join("")
+    const parts = blocks.map((block) => block.activity ? renderActivity(block.activity, metadata) : renderMessagePart(block)).join("")
     if (!parts) return ""
     return `<article class="message ${esc(role)}${plan ? " plan" : ""}">
       ${metadata}
@@ -3040,10 +3042,7 @@ app.addEventListener("toggle", (event) => {
   if (details.matches("details.activity-group")) {
     for (const item of details.querySelectorAll("[data-part-key]")) state.expandedActivity[action](item.dataset.partKey)
   } else if (details.matches("details[data-part-key]")) {
-    const key = details.dataset.partKey
-    state.expandedParts[action](key)
-    // Keep an open standalone tool visible if it joins a group on completion.
-    if (details.matches(".tool-block, .thought-block") && !details.closest(".activity-group")) state.expandedActivity[action](key)
+    state.expandedParts[action](details.dataset.partKey)
   } else return
   if (details.open) {
     state.followMessages = false

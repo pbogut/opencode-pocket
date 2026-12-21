@@ -18,33 +18,48 @@ test("completed activity spans assistant messages and keeps each item's original
   const before = structuredClone(messages)
   const rows = messageRows(messages)
   assert.deepEqual(rows.map(({ info }) => info.id), ["a", "c"])
-  const group = rows[0].blocks[1]
-  assert.equal(activitySummary(group), "3 commands, 1 edit, 2 reads, 1 tool")
+  const group = rows[0].blocks[1].activity
+  assert.deepEqual(activitySummary(group), { completed: "3 commands, 1 edit, 2 reads, 1 tool", active: [] })
   assert.deepEqual(group.map(({ message, index }) => `${message.info.id}:${index}`),
     ["a:1", "a:2", "b:0", "b:1", "b:2", "c:0", "c:1"])
-  assert.equal(rows[1].blocks[0][0].part, text)
+  assert.equal(rows[1].blocks[0].part, text)
   assert.deepEqual(messages, before)
 })
 
 test("summaries count completed thoughts, edits and other tools and skip synthetic parts", () => {
   const [row] = messageRows([assistant("a", thought, tool("edit"), tool("write"), tool("apply_patch"),
     { ...text, synthetic: true }, thought, tool("read"), tool("grep"), tool("glob"))])
-  assert.equal(activitySummary(row.blocks[0]), "3 edits, 2 thoughts, 1 read, 2 tools")
+  assert.equal(activitySummary(row.blocks[0].activity).completed, "3 edits, 2 thoughts, 1 read, 2 tools")
 })
 
-test("live work, failures, text, files and diffs stay separate and break runs", () => {
-  for (const boundary of [tool("shell", "running"), tool("shell", "streaming"), tool("shell", "pending"),
-    tool("shell", "error"), { type: "reasoning" }, text, { type: "patch" }, { type: "file" }]) {
+test("the first thought or tool starts a group immediately, even when it finishes alone", () => {
+  for (const status of ["pending", "streaming", "running", "completed"]) {
+    const [row] = messageRows([assistant("a", tool("execute", status))])
+    assert.deepEqual(activitySummary(row.blocks[0].activity), status === "completed"
+      ? { completed: "1 tool", active: [] } : { completed: "", active: ["execute"] })
+  }
+  const [row] = messageRows([assistant("a", { type: "reasoning", text: "partial" })])
+  assert.deepEqual(activitySummary(row.blocks[0].activity), { completed: "", active: ["Thinking"] })
+})
+
+test("running tools share a group with completed actions across assistant messages", () => {
+  const rows = messageRows([assistant("a", tool("execute")), assistant("b", tool("execute", "running"))])
+  assert.equal(rows.length, 1)
+  assert.deepEqual(activitySummary(rows[0].blocks[0].activity), { completed: "1 tool", active: ["execute"] })
+})
+
+test("failures, text, files and diffs stay separate and break runs", () => {
+  for (const boundary of [tool("shell", "error"), tool("shell", "failed"), text, { type: "patch" }, { type: "file" }]) {
     const [row] = messageRows([assistant("a", tool("read"), boundary, tool("read"), thought)])
-    assert.deepEqual(row.blocks.map((block) => block.length), [1, 1, 2])
-    assert.equal(row.blocks[1][0].part, boundary)
+    assert.deepEqual(row.blocks.map((block) => block.activity?.length), [1, undefined, 2])
+    assert.equal(row.blocks[1].part, boundary)
   }
 })
 
 test("a user message separates adjacent assistant actions even when its parts are hidden", () => {
   const rows = messageRows([assistant("a", thought), { info: { role: "user" }, parts: [{ ...text, synthetic: true }] },
     assistant("b", tool("read"))])
-  assert.deepEqual(rows.map(({ blocks }) => blocks[0].length), [1, 1])
+  assert.deepEqual(rows.map(({ blocks }) => blocks[0].activity.length), [1, 1])
 })
 
 test("user shell commands stay visible between assistant tool calls", () => {
@@ -56,8 +71,8 @@ test("user shell commands stay visible between assistant tool calls", () => {
     { type: "assistant", id: "d", content: [command, command] },
   ])
   const rows = messageRows(messages)
-  assert.deepEqual(rows.map(({ blocks }) => blocks[0].length), [2, 1, 1, 2])
-  assert.equal(activitySummary(rows[0].blocks[0]), "2 commands")
+  assert.deepEqual(rows.map(({ blocks }) => blocks[0].activity?.length), [2, undefined, undefined, 2])
+  assert.equal(activitySummary(rows[0].blocks[0].activity).completed, "2 commands")
 })
 
 test("shell details preserve every option separately from the command", () => {
@@ -67,12 +82,12 @@ test("shell details preserve every option separately from the command", () => {
   assert.equal(shellInput("other", { command: "pwd" }), null)
 })
 
-test("a late result joins adjacent runs without moving or replacing earlier items", () => {
-  const messages = [assistant("a", thought, tool("shell", "running")), assistant("b", tool("read"), tool("read"))]
-  const before = messageRows(messages)
-  assert.deepEqual(before[0].blocks.map((block) => block.length), [1, 1])
-  const next = applyMessagePatch(messages, { changes: [{ id: "a", parts: [[1, tool("shell")]] }] })
-  const [row] = messageRows(next)
-  assert.equal(activitySummary(row.blocks[0]), "1 command, 1 thought, 2 reads")
-  assert.deepEqual(row.blocks[0].slice(2), before[1].blocks[0])
+test("parallel results move from active labels to completed counts in the same group", () => {
+  const messages = [assistant("a", thought, tool("shell", "running")), assistant("b", tool("read"), tool("read", "running"))]
+  const summary = (messages) => activitySummary(messageRows(messages)[0].blocks[0].activity)
+  assert.deepEqual(summary(messages), { completed: "1 thought, 1 read", active: ["shell", "read"] })
+  const next = applyMessagePatch(messages, { changes: [{ id: "b", parts: [[1, tool("read")]] }] })
+  assert.deepEqual(summary(next), { completed: "1 thought, 2 reads", active: ["shell"] })
+  const done = applyMessagePatch(next, { changes: [{ id: "a", parts: [[1, tool("shell")]] }] })
+  assert.deepEqual(summary(done), { completed: "1 command, 1 thought, 2 reads", active: [] })
 })

@@ -12,12 +12,13 @@ export function shellInput(name, input) {
   return { command: text, options: Object.keys(options).length ? options : null }
 }
 
-function completedActivity(part) {
-  if (part?.type === "reasoning") return Number.isFinite(part.time?.end)
+function isActivity(part) {
+  if (part?.type === "reasoning") return true
+  if (part?.type !== "tool" || part.state?.error) return false
   // The transcript adapter gives assistant tools part IDs. A user's !command
   // is a standalone bash record with only a message ID.
-  if (part?.tool === "bash" && !part.id && !part.callID) return false
-  return part?.type === "tool" && part.state?.status === "completed" && !part.state.error
+  if (part.tool === "bash" && !part.id && !part.callID) return false
+  return ["pending", "streaming", "running", "completed"].includes(part.state?.status || "pending")
 }
 
 // Each block starts in its original message. A run can continue into the
@@ -31,15 +32,15 @@ export function messageRows(messages) {
     if (info.role !== "assistant") run = null
     for (const [index, part] of visibleMessageParts(message).entries()) {
       const item = { message, part, index }
-      if (info.role === "assistant" && completedActivity(part)) {
+      if (info.role === "assistant" && isActivity(part)) {
         if (!run) {
           run = []
-          blocks.push(run)
+          blocks.push({ activity: run })
         }
         run.push(item)
       } else {
         run = null
-        blocks.push([item])
+        blocks.push(item)
       }
     }
     if (blocks.length) rows.push({ info, blocks })
@@ -49,14 +50,21 @@ export function messageRows(messages) {
 
 export function activitySummary(items) {
   const counts = { command: 0, edit: 0, thought: 0, read: 0, tool: 0 }
+  const active = []
   for (const { part } of items) {
-    const name = part.tool || part.name
-    if (part.type === "reasoning") counts.thought++
+    if (part.type === "reasoning") {
+      if (Number.isFinite(part.time?.end)) counts.thought++
+      else active.push("Thinking")
+      continue
+    }
+    const name = part.tool || part.name || "tool"
+    if (part.state?.status !== "completed") active.push(name)
     else if (isShell(name)) counts.command++
     else if (["edit", "write", "patch", "apply_patch"].includes(name)) counts.edit++
     else if (name === "read") counts.read++
     else counts.tool++
   }
-  return Object.entries(counts).filter(([, count]) => count)
+  const completed = Object.entries(counts).filter(([, count]) => count)
     .map(([label, count]) => `${count} ${label}${count === 1 ? "" : "s"}`).join(", ")
+  return { completed, active }
 }

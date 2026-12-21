@@ -120,6 +120,8 @@ button { color: inherit; }
 .activity-group > summary::before { content: "+"; }
 .activity-group[open] > summary::before { content: "−"; }
 .activity-group > summary:is(:hover, :focus-visible) { color: var(--accent); }
+.activity-live { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; color: var(--accent); overflow-wrap: anywhere; vertical-align: top; }
+.activity-live .activity-ring { position: static; flex: none; width: 1em; height: 1em; }
 .message-text { white-space: pre-wrap; word-break: break-word; line-height: 1.48; font-size: 14px; }
 .markdown { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
 .markdown :is(p, ul, ol, blockquote, pre, hr, .table-scroll) { margin: .75em 0; }
