@@ -234,7 +234,7 @@ body.agent-drawer-open { overflow: hidden; }
 .server-dialog :is(input, select, textarea) { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 12px; color: var(--text); font-size: 16px; }
 .server-dialog :is(input, select, textarea):focus { outline: 1px solid var(--accent); }
 .server-dialog textarea { resize: vertical; field-sizing: content; min-height: 48px; max-height: 25dvh; overflow-wrap: anywhere; }
-.server-dialog select:disabled { opacity: 1; }
+.server-dialog select:disabled, .server-dialog textarea:read-only { appearance: none; opacity: 1; resize: none; background: var(--bg); }
 .create-terminal:not([hidden]) { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: 14px; overflow-wrap: anywhere; }
 .dialog-error { color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
 .dialog-error:empty, [data-directory-choices]:empty { display: none; }

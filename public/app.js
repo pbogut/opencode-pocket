@@ -2613,9 +2613,9 @@ function openNewSession(serverId) {
 function updateDirectoryChoices(form) {
   const instance = instanceFor(form.elements.server.value)
   const current = sessionFor(state.routeInstanceId, state.routeSessionId)
-  const remembered = state.serverPreferences.get(instance?.id)?.directory
+  const preferred = sessionDirectory(instance, connectedTui(instance)) || state.serverPreferences.get(instance?.id)?.directory
   const { directory, choices } = instance
-    ? newSessionDirectories(instance, state.snapshot.sessions, current, remembered)
+    ? newSessionDirectories(instance, state.snapshot.sessions, current, preferred)
     : { directory: "", choices: [] }
   form.elements.directory.value = directory
   form.querySelector('[role="alert"]').textContent = ""

@@ -53,7 +53,7 @@ export function recentRootSessions(sessions, instanceId, directory) {
   return rootSessions(sessions, instanceId, directory).slice(0, 10)
 }
 
-export function newSessionDirectories(instance, sessions, current, remembered) {
+export function newSessionDirectories(instance, sessions, current, preferred) {
   const here = current?.instanceId === instance.id ? current.directory : ""
   const fallback = instance.path?.directory || ""
   const recent = new Set()
@@ -63,7 +63,7 @@ export function newSessionDirectories(instance, sessions, current, remembered) {
   }
   if (here) recent.add(here)
   if (fallback) recent.add(fallback)
-  return { directory: remembered || here || fallback, choices: [...recent] }
+  return { directory: preferred || here || fallback, choices: [...recent] }
 }
 
 export function serverSessionPage(sessions, instanceId, query, limit = 10) {
