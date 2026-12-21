@@ -306,9 +306,9 @@ function titleFor(session) {
   return session?.title || session?.slug || session?.id?.slice(0, 12) || "Session"
 }
 
-function sessionSubtitle(session, { instanceName, directory, archived }) {
+function sessionSubtitle(session, detail, archived = false) {
   const time = archived ? `Archived ${prettyTime(session.time.archived)}` : prettyTime(session?.time?.updated || session?.time?.created)
-  return [time, instanceName, directory].filter(Boolean).join(" · ")
+  return [time, detail].filter(Boolean).join(" · ")
 }
 
 function statusFor(session) {
@@ -1171,11 +1171,10 @@ function renderNavigationCard(instance, session, status, details, tabName = "") 
 }
 
 function renderTerminalCard(card, session, status, tabName) {
-  const subtitle = sessionSubtitle(session, {
-    instanceName: state.snapshot.instances.length > 1 ? instanceTitle(card) : "",
-    directory: tabName ? "" : card.path?.directory,
-  })
-  const details = tabName ? [subtitle] : [card.terminalLabel, subtitle]
+  const instanceName = state.snapshot.instances.length > 1 ? instanceTitle(card) : ""
+  const directory = tabName ? "" : card.path?.directory
+  const subtitle = sessionSubtitle(session, instanceName || directory)
+  const details = tabName ? [subtitle] : [card.terminalLabel, subtitle, instanceName && directory]
   return renderNavigationCard(card, session, status, details, tabName)
 }
 
@@ -1232,7 +1231,7 @@ function renderServerSessions(instances, query) {
     const remaining = count - sessions.length
     const cards = sessions.map((session) => {
       const status = instance.connected ? statusFor(session) : { label: "offline", className: "offline" }
-      const card = renderNavigationCard(instance, session, status, [sessionSubtitle(session, { directory: session.directory, archived: state.showArchived })])
+      const card = renderNavigationCard(instance, session, status, [sessionSubtitle(session, session.directory, state.showArchived)])
       if (state.showArchived) return card
       return `<div class="session-row">
         ${card}
@@ -2125,7 +2124,7 @@ function renderSessionDrawer(directory) {
       const status = statusFor(session)
       const current = session.id === state.routeSessionId
       const disabled = current || Boolean(state.switchingSessionId) || state.creatingSession
-      const detail = sessionSubtitle(session, { directory: session.directory })
+      const detail = sessionSubtitle(session, session.directory)
       return `<button type="button" class="session-choice${current ? " current" : ""}" data-switch-session="${esc(session.id)}" ${disabled ? "disabled" : ""} ${current ? 'aria-current="true"' : ""}>
         <span class="session-choice-main"><strong>${esc(titleFor(session))}</strong><small>${esc(detail || session.id)}</small></span>
         <span class="badge ${esc(status.className)}">${esc(current ? "current" : status.label)}</span>
