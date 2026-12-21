@@ -59,7 +59,8 @@ const state = {
   conversationActionsOpen: false,
   agentDrawerOpen: false,
   drawerTab: loadDrawerTab() === "sessions" ? "sessions" : "",
-  sessionLimits: new Map(),
+  sessionPages: new Map(),
+  searchPages: new Map(),
   serverPreferences: loadServerPreferences(),
   creatingSession: false,
   switchingSessionId: "",
@@ -160,7 +161,10 @@ function loadServerPreferences() {
 function saveServerPreference(id, changes) {
   state.serverPreferences.set(id, { ...state.serverPreferences.get(id), ...changes })
   try {
-    localStorage.setItem(SERVER_PREFERENCES_KEY, JSON.stringify(Object.fromEntries(state.serverPreferences)))
+    // Merge only the edited fields so another tab's saved choices survive.
+    const saved = loadServerPreferences()
+    saved.set(id, { ...saved.get(id), ...changes })
+    localStorage.setItem(SERVER_PREFERENCES_KEY, JSON.stringify(Object.fromEntries(saved)))
   } catch {
     showToast("Server preferences could not be saved in this browser.")
   }
@@ -1096,12 +1100,18 @@ function renderAgentList(terminals) {
 
 function renderServerSessions(instances, query) {
   if (!instances.length) return `<div class="empty">No OpenCode servers connected.</div>`
+  const pages = query.trim() ? state.searchPages : state.sessionPages
   return instances.map((instance) => {
     const name = instanceTitle(instance, true)
     const title = instanceTitle(instance)
     const address = serverAddress(instance)
-    const { sessions, remaining } = serverSessionPage(state.snapshot.sessions, instance.id, query, state.sessionLimits.get(instance.id))
-    if (query.trim() && !sessions.length) return ""
+    const { expanded, count, sessions } = serverSessionPage(state.snapshot.sessions, instance.id, query, {
+      ...pages.get(instance.id),
+      serverCount: instances.length,
+      savedExpanded: state.serverPreferences.get(instance.id)?.expanded,
+    })
+    if (query.trim() && !count) return ""
+    const remaining = count - sessions.length
     const cards = sessions.map((session) => {
       const status = instance.connected ? statusFor(session) : { label: "offline", className: "offline" }
       const time = prettyTime(session.time?.updated || session.time?.created)
@@ -1110,14 +1120,20 @@ function renderServerSessions(instances, query) {
     const disabled = !instance.connected || state.creatingSession || state.switchingSessionId
     return `<section class="server-sessions">
       <div class="server-heading">
-        <h3>${esc(title)}${instance.connected ? "" : " · offline"}${title !== address ? `<small>${esc(address)}</small>` : ""}</h3>
+        <h3><button type="button" class="server-toggle" data-toggle-server="${esc(instance.id)}" aria-expanded="${expanded}" aria-controls="sessions-${esc(instance.id)}">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+          <span>${esc(title)}${instance.connected ? "" : " · offline"}${title !== address ? `<small>${esc(address)}</small>` : ""}</span>
+          <span class="server-count">${count.toLocaleString()}</span>
+        </button></h3>
         <button type="button" class="icon-button" data-rename-server="${esc(instance.id)}" aria-label="Rename ${esc(name)}" title="Rename server">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15Z"/></svg>
         </button>
         <button type="button" class="icon-button" data-new-session data-instance-id="${esc(instance.id)}" aria-label="New session on ${esc(name)}" title="New session" ${disabled ? "disabled" : ""}>+</button>
       </div>
-      <div class="agent-list">${cards || '<div class="sessions-empty">No sessions yet.</div>'}</div>
-      ${remaining ? `<button type="button" class="button more-sessions" data-more-sessions="${esc(instance.id)}" data-limit="${sessions.length}">Show more · ${remaining} left</button>` : ""}
+      <div id="sessions-${esc(instance.id)}" ${expanded ? "" : "hidden"}>
+        <div class="agent-list">${count ? cards : '<div class="sessions-empty">No sessions yet.</div>'}</div>
+        ${expanded && remaining ? `<button type="button" class="button more-sessions" data-more-sessions="${esc(instance.id)}" data-limit="${sessions.length}">Show more · ${remaining} left</button>` : ""}
+      </div>
     </section>`
   }).join("") || `<div class="empty">No matching sessions.</div>`
 }
@@ -1817,7 +1833,8 @@ function setAgentDrawerOpen(open) {
   state.agentDrawerOpen = open
   document.body.classList.toggle("agent-drawer-open", open)
   if (!open) {
-    state.sessionLimits.clear()
+    state.sessionPages.clear()
+    state.searchPages.clear()
     const search = app.querySelector("[data-session-search]")
     if (search) search.value = ""
   }
@@ -1867,8 +1884,10 @@ function updateAgentNavigation() {
   search.parentElement.hidden = !sessions
   const drawerHtml = sessions ? renderServerSessions(instances, search.value) : renderAgentList(terminals)
   if (state.renderedAgentNavigation !== drawerHtml) {
+    const focusedServer = document.activeElement?.dataset.toggleServer
     content.innerHTML = drawerHtml
     state.renderedAgentNavigation = drawerHtml
+    if (focusedServer) content.querySelector(`[data-toggle-server="${CSS.escape(focusedServer)}"]`)?.focus({ preventScroll: true })
   }
 }
 
@@ -2951,7 +2970,7 @@ app.addEventListener("change", (event) => {
 app.addEventListener("input", (event) => {
   if (event.target.matches("[data-session-search]")) {
     state.drawerTab = "sessions"
-    state.sessionLimits.clear()
+    state.searchPages.clear()
     updateAgentNavigation()
     app.querySelector("[data-agent-drawer-content]").scrollTop = 0
     return
@@ -2991,9 +3010,19 @@ app.addEventListener("click", async (event) => {
     selectDrawerTab(target.dataset.drawerTab)
     return
   }
-  if (target.dataset.moreSessions) {
-    state.sessionLimits.set(target.dataset.moreSessions, Number(target.dataset.limit) + 25)
+  if (target.dataset.toggleServer || target.dataset.moreSessions) {
+    const id = target.dataset.toggleServer || target.dataset.moreSessions
+    const searching = app.querySelector("[data-session-search]").value.trim()
+    if (target.dataset.moreSessions) {
+      const pages = searching ? state.searchPages : state.sessionPages
+      pages.set(id, { limit: Number(target.dataset.limit) + 25 })
+    } else {
+      const expanded = target.getAttribute("aria-expanded") !== "true"
+      if (searching) state.searchPages.set(id, { ...state.searchPages.get(id), searchExpanded: expanded })
+      else saveServerPreference(id, { expanded })
+    }
     updateAgentNavigation()
+    if (target.dataset.toggleServer) app.querySelector(`[data-toggle-server="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" })
     return
   }
   if (target.dataset.openSession) {
@@ -3415,7 +3444,8 @@ window.addEventListener("hashchange", () => {
   state.sessionsOpen = false
   state.conversationActionsOpen = false
   state.agentDrawerOpen = false
-  state.sessionLimits.clear()
+  state.sessionPages.clear()
+  state.searchPages.clear()
   state.diffs.clear()
   state.diffErrors.clear()
   state.loadingDiffs.clear()

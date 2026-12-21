@@ -46,18 +46,21 @@ function rootSessions(sessions, instanceId, directory) {
   return sessions
     .filter((session) => session.instanceId === instanceId && !session.parentID && !session.parentId)
     .filter((session) => directory === undefined || session.directory === directory)
-    .sort((a, b) => (b.time?.updated || b.time?.created || 0) - (a.time?.updated || a.time?.created || 0))
+}
+
+function newestFirst(a, b) {
+  return (b.time?.updated || b.time?.created || 0) - (a.time?.updated || a.time?.created || 0)
 }
 
 export function recentRootSessions(sessions, instanceId, directory) {
-  return rootSessions(sessions, instanceId, directory).slice(0, 10)
+  return rootSessions(sessions, instanceId, directory).sort(newestFirst).slice(0, 10)
 }
 
 export function newSessionDirectories(instance, sessions, current, preferred) {
   const here = current?.instanceId === instance.id ? current.directory : ""
   const fallback = instance.path?.directory || ""
   const recent = new Set()
-  for (const session of rootSessions(sessions, instance.id)) {
+  for (const session of rootSessions(sessions, instance.id).sort(newestFirst)) {
     if (session.directory) recent.add(session.directory)
     if (recent.size === 5) break
   }
@@ -66,11 +69,13 @@ export function newSessionDirectories(instance, sessions, current, preferred) {
   return { directory: preferred || here || fallback, choices: [...recent] }
 }
 
-export function serverSessionPage(sessions, instanceId, query, limit = 10) {
+export function serverSessionPage(sessions, instanceId, query, options = {}) {
+  const { limit = 10, serverCount = 1, savedExpanded, searchExpanded = true } = options
   const search = query.trim().toLowerCase()
+  const expanded = search ? searchExpanded : savedExpanded ?? serverCount === 1
   const matches = rootSessions(sessions, instanceId).filter((session) =>
     !search || `${session.title || session.slug || session.id} ${session.directory || ""}`.toLowerCase().includes(search))
-  return { sessions: matches.slice(0, limit), remaining: Math.max(0, matches.length - limit) }
+  return { expanded, count: matches.length, sessions: expanded ? matches.sort(newestFirst).slice(0, limit) : [] }
 }
 
 export function terminalName(instance, terminal) {

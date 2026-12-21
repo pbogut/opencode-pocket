@@ -101,12 +101,34 @@ test("the Sessions tab searches the whole server before limiting recent results"
   ]
   const page = serverSessionPage(sessions, "shared", "")
   assert.equal(page.sessions.length, 10)
-  assert.equal(page.remaining, 2)
+  assert.equal(page.count, 12)
   assert.equal(page.sessions[0].id, "10")
-  assert.equal(serverSessionPage(sessions, "shared", "", 35).sessions.at(-1), chat)
-  assert.deepEqual(serverSessionPage(sessions, "shared", " CHAT "), { sessions: [chat], remaining: 0 })
+  assert.equal(serverSessionPage(sessions, "shared", "", { limit: 35 }).sessions.at(-1), chat)
+  assert.deepEqual(serverSessionPage(sessions, "shared", " CHAT "), { expanded: true, count: 1, sessions: [chat] })
   assert.deepEqual(serverSessionPage(sessions, "shared", "/personal").sessions, [chat])
   assert.deepEqual(serverSessionPage(sessions, "shared", "unknown").sessions, [])
+})
+
+test("server sections default to open only for a single server and honor saved choices", () => {
+  const root = { instanceId: "coding", id: "same" }
+  const sessions = [root, { ...root, instanceId: "chat" }, { ...root, id: "child", parentId: "same" }]
+  const page = (serverCount, savedExpanded) => serverSessionPage(sessions, "coding", "", { serverCount, savedExpanded })
+  assert.deepEqual(page(1), { expanded: true, count: 1, sessions: [root] })
+  assert.deepEqual(page(2), { expanded: false, count: 1, sessions: [] })
+  assert.deepEqual(page(2, true), page(1))
+  assert.deepEqual(page(1, false), page(2))
+})
+
+test("search reveals matches in collapsed sections without changing the saved layout", () => {
+  const chat = { instanceId: "chat", id: "one", title: "Recipes" }
+  const sessions = [chat, { ...chat, id: "two", title: "Travel" }]
+  const options = { savedExpanded: false }
+  const page = (query) => serverSessionPage(sessions, "chat", query, options)
+  assert.deepEqual(page("recipes"), { expanded: true, count: 1, sessions: [chat] })
+  options.searchExpanded = false
+  assert.deepEqual(page("recipes"), { expanded: false, count: 1, sessions: [] })
+  options.searchExpanded = true
+  assert.deepEqual(page("  "), { expanded: false, count: 2, sessions: [] })
 })
 
 test("new sessions suggest distinct recent directories on the selected server only", () => {

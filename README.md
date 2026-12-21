@@ -163,7 +163,9 @@ When synchronization is active:
 Pocket opens the sidebar on startup when no conversation is selected. Tap a tab or swipe across the tab strip. Pocket remembers your choice in this browser. The default is **Terminals** when a terminal is connected, otherwise **Sessions**.
 
 - **Terminals** shows one card per connected terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. Sort by path, recency, or status.
-- **Sessions** opens conversations independently of terminal navigation. Each server shows its 10 newest root sessions first. Use `Show more` or search all available root sessions by title or directory.
+- **Sessions** opens conversations independently of terminal navigation. Tap a server heading to expand or collapse its list. A single server starts expanded. With multiple servers, all start collapsed. Pocket remembers your choices in this browser.
+
+Each heading shows the number of root sessions on that server. Expand it to see the 10 most recent, then use `Show more` for older sessions. Searching by title or directory reveals matches across all servers, including collapsed ones. Clear the search to restore your layout.
 
 The heading for each server shows its address and stays visible as you scroll. Tap the pencil to give a server a name such as `Coding` or `Chat`. Clear the name and save to return to the address. When several servers are connected, each terminal card also shows its server.
 
