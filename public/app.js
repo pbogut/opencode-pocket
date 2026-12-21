@@ -3,7 +3,7 @@ import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
 import { applyMessagePatch, applyStatePatch, createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
 import { renderMarkdown } from "./markdown.js"
 import { activitySummary, messageRows, shellInput } from "./message-groups.js"
-import { composerModel, conversationUsage, isStaleObservation, latestModels, reconcileSelection, supportsImages } from "./model-state.js"
+import { composerModel, conversationUsage, isStaleObservation, latestModels, modelChoice, modelRef, reconcileSelection, supportsImages, variantOptions } from "./model-state.js"
 import { normalizeQuickMessages, quickMessageModeAvailable } from "./quick-message-state.js"
 import { permissionPresentation } from "./permission-state.js"
 import { activeFormFields, formReply, initialFormAnswers } from "./form-state.js"
@@ -626,7 +626,7 @@ async function loadModels() {
   try {
     const models = await api(sessionApiPath(iid, sid, "models"), { signal: request.signal })
     if (!currentConversationRequest(request.generation) || !routeMatches(iid, sid)) return
-    state.models = Array.isArray(models) ? models : []
+    state.models = Array.isArray(models) ? models.map((model) => ({ ...model, variants: variantOptions(model) })) : []
     state.modelSessionId = key
     render()
   } catch (error) {
@@ -892,10 +892,13 @@ function renderMessageRole(info) {
   const mode = info.agent || info.mode || ""
   const model = role === "assistant" ? info.modelID || info.model?.modelID || "" : ""
   const provider = role === "assistant" ? info.providerID || info.model?.providerID || "" : ""
+  const ref = model ? modelRef(info) : null
+  const variant = ref?.variant || (ref && catalogModel(ref)?.variants.length ? "default" : "")
   return `<div class="message-role${mode === "plan" ? " plan" : ""}">
     <span class="message-role-name">${esc(titleCase(role))}</span>
     ${mode ? `<span class="message-separator">·</span><span class="message-mode">${esc(titleCase(mode))}</span>` : ""}
     ${model ? `<span class="message-separator">·</span><span class="message-model">${esc(model)}</span>` : ""}
+    ${variant ? `<span class="message-separator">·</span><span class="message-variant" title="Thinking effort">${esc(variant)}</span>` : ""}
     ${provider ? `<span class="message-separator">·</span><span class="message-provider">${esc(provider)}</span>` : ""}
   </div>`
 }
@@ -1658,7 +1661,10 @@ function renderConversationShell(empty = false, offline = false) {
             <div class="mode-picker">
               <label><span>Mode</span><select data-agent-select aria-label="OpenCode mode"><option value="">Loading modes…</option></select></label>
               <button type="button" class="mode-cycle" data-cycle-agent hidden aria-label="Switch to next mode" title="Switch to next mode">↻</button>
-              <button type="button" class="model-picker-button" data-open-models aria-label="Select model" title="Select model">Model</button>
+              <div class="model-controls">
+                <button type="button" class="model-picker-button" data-open-models aria-label="Select model" title="Select model">Model</button>
+                <select data-variant-select aria-label="Thinking effort" title="Thinking effort" hidden></select>
+              </div>
             </div>
             <div class="composer-tools">
               <input type="file" data-image-input accept="image/gif,image/jpeg,image/png,image/webp" multiple hidden>
@@ -1733,13 +1739,32 @@ function catalogModel(ref = currentModel()) {
 
 function updateModelControl() {
   const button = app.querySelector("[data-open-models]")
-  if (!button) return
+  const select = app.querySelector("[data-variant-select]")
+  if (!button || !select) return
   const ref = currentModel()
   const model = catalogModel(ref)
   button.textContent = model?.name || ref?.modelID || "Model"
   button.title = ref ? `${model?.name || ref.modelID} · ${model?.providerName || ref.providerID}${ref.variant ? ` · ${ref.variant}` : ""}` : "Select model"
   button.disabled = state.loadingMessages || !selectedAgent() || state.modelSessionId !== conversationKey() || state.models.length === 0
   button.classList.toggle("incompatible", model?.supportsImages === false)
+
+  const variants = model?.variants || []
+  const unlisted = ref?.variant && !variants.includes(ref.variant) ? ref.variant : ""
+  select.hidden = !variants.length && !unlisted
+  if (select.hidden) return
+  select.disabled = button.disabled || !model
+  const key = JSON.stringify([variants, unlisted])
+  if (select.dataset.options !== key) {
+    const choices = variants.length ? variants : ["default"]
+    select.replaceChildren(...choices.map((id) => new Option(id, id)))
+    if (unlisted) {
+      const option = new Option(unlisted, unlisted)
+      option.disabled = true
+      select.add(option)
+    }
+    select.dataset.options = key
+  }
+  select.value = ref.variant || "default"
 }
 
 function setModelPickerOpen(open) {
@@ -1801,18 +1826,15 @@ function updateQuickMessagesSheet() {
   }
 }
 
-function selectModel(providerID, modelID) {
+function selectModel(providerID, modelID, variant) {
   if (state.loadingMessages) return
   const agent = selectedAgent()
   const model = state.models.find((item) => item.providerID === providerID && item.modelID === modelID)
   if (!agent || !model) return
-  const current = currentModel()
   const key = modelSelectionKey(state.routeInstanceId, state.routeSessionId, agent)
   const observed = state.observedModels.get(key)
   state.selectedModels.set(key, {
-    providerID,
-    modelID,
-    ...(current?.providerID === providerID && current?.modelID === modelID && current.variant ? { variant: current.variant } : {}),
+    ...modelChoice(model, currentModel(), variant),
     observedMessageId: observed?.messageId,
     observedCreated: observed?.created,
     local: true,
@@ -2967,7 +2989,7 @@ app.addEventListener("contextmenu", (event) => {
 app.addEventListener("pointerdown", (event) => {
   const textarea = event.target.closest("[data-composer] textarea")
   if (textarea) beginComposerReveal(textarea)
-  const control = event.target.closest("[data-agent-select], [data-cycle-agent]")
+  const control = event.target.closest("[data-agent-select], [data-cycle-agent], [data-variant-select]")
   if (!control) return
   const hadComposerFocus = captureComposerSelection()
   if (hadComposerFocus && control.hasAttribute("data-cycle-agent")) event.preventDefault()
@@ -3182,6 +3204,12 @@ app.addEventListener("change", (event) => {
     persistAgentSort()
     state.renderedAgentNavigation = ""
     render()
+    return
+  }
+  if (event.target.matches("[data-variant-select]")) {
+    const ref = currentModel()
+    if (ref) selectModel(ref.providerID, ref.modelID, event.target.value)
+    restoreComposerFocus(true)
     return
   }
   const select = event.target.closest("[data-agent-select]")

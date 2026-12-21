@@ -193,6 +193,7 @@ From a conversation:
 - use `Recent sessions` to switch or create a session. When browsing through **Sessions**, this lists the server's 10 newest root sessions
 - select an OpenCode mode in the composer; the selection is used for subsequent prompts
 - open the model picker to search connected providers and select a model for the current session and mode
+- choose thinking effort next to the model name when the model offers variants. Select `default` to clear the override. Each assistant reply shows the variant used for that reply
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
 - attach images from the picker or paste screenshots into the composer; remove unwanted previews before sending
 - assistant activity starts collapsed. A spinner marks the current tool or `Thinking` beside the completed counts. Tap the summary to see each action, then tap a command for its options and output. Commands you type with `!`, errors and file changes stay visible

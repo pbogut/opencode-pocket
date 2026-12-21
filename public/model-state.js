@@ -8,6 +8,21 @@ export function modelRef(info) {
   return { providerID, modelID, ...(variant ? { variant } : {}) }
 }
 
+export function variantOptions(model) {
+  const variants = new Set(["default"])
+  for (const id of model?.variants || []) {
+    if (typeof id === "string" && id) variants.add(id)
+  }
+  return variants.size > 1 ? [...variants] : []
+}
+
+export function modelChoice(model, current, variant) {
+  const { providerID, modelID } = model
+  const same = current?.providerID === providerID && current.modelID === modelID
+  const choice = variant ?? (same ? current.variant : undefined)
+  return modelRef({ providerID, modelID, variant: model.variants?.includes(choice) ? choice : undefined })
+}
+
 export function visibleMessageParts(message) {
   return (Array.isArray(message?.parts) ? message.parts : []).filter((part) => part?.synthetic !== true)
 }

@@ -1,6 +1,33 @@
 import assert from "node:assert/strict"
 import { test } from "bun:test"
-import { composerModel, conversationUsage, isStaleObservation, isSyntheticUserMessage, latestModels, reconcileSelection, supportsImages, visibleMessageParts } from "../public/model-state.js"
+import { composerModel, conversationUsage, isStaleObservation, isSyntheticUserMessage, latestModels, modelChoice, reconcileSelection, supportsImages, variantOptions, visibleMessageParts } from "../public/model-state.js"
+
+test("thinking effort offers the model's variants in catalog order plus one default", () => {
+  assert.deepEqual(variantOptions({ variants: ["none", "high", "default", "deep", "high"] }), ["default", "none", "high", "deep"])
+  assert.deepEqual(variantOptions({ variants: [] }), [])
+  assert.deepEqual(variantOptions({ variants: ["default"] }), [])
+  assert.deepEqual(variantOptions(null), [])
+})
+
+test("a local effort choice overrides the session and default clears the variant", () => {
+  const ref = { providerID: "openai", modelID: "gpt" }
+  const model = { ...ref, variants: variantOptions({ variants: ["low", "high"] }) }
+  const session = { agent: "build", model: { providerID: "openai", id: "gpt", variant: "high" } }
+  const low = modelChoice(model, composerModel(null, session, "build"), "low")
+  assert.deepEqual(composerModel({ ...low, local: true }, session, "build"), { ...ref, variant: "low" })
+  const reset = modelChoice(model, low, "default")
+  assert.deepEqual(composerModel({ ...reset, local: true }, session, "build"), ref)
+})
+
+test("reselecting a model keeps its effort without carrying it to other models or providers", () => {
+  const model = { providerID: "openai", modelID: "gpt", variants: ["high"] }
+  const current = { providerID: "openai", modelID: "gpt", variant: "high" }
+  assert.deepEqual(modelChoice(model, null), { providerID: "openai", modelID: "gpt" })
+  assert.deepEqual(modelChoice(model, current), current)
+  assert.deepEqual(modelChoice({ ...model, modelID: "other" }, current), { providerID: "openai", modelID: "other" })
+  assert.deepEqual(modelChoice({ ...model, providerID: "other" }, current), { providerID: "other", modelID: "gpt" })
+  assert.deepEqual(modelChoice({ ...model, variants: [] }, current), { providerID: "openai", modelID: "gpt" })
+})
 
 test("latest models are tracked independently per mode", () => {
   const models = latestModels([

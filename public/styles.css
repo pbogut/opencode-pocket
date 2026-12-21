@@ -109,7 +109,7 @@ button { color: inherit; }
 .message-role { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin-bottom: 6px; color: var(--muted); font-size: 11px; letter-spacing: .03em; }
 .message-role-name { letter-spacing: .06em; }
 .message-mode { color: var(--message-mode-color); font-weight: 700; }
-.message-model, .message-provider { overflow-wrap: anywhere; letter-spacing: 0; }
+.message-model, .message-variant, .message-provider { overflow-wrap: anywhere; letter-spacing: 0; }
 .message-provider { opacity: .72; }
 .message-separator { opacity: .55; }
 .message-parts { display: flex; flex-direction: column; gap: 10px; }
@@ -470,14 +470,26 @@ body.quick-messages-open { overflow: hidden; }
 .attachment-preview figcaption { overflow: hidden; padding: 4px 5px; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .attachment-preview button { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid rgb(255 255 255 / .35); border-radius: 50%; background: rgb(11 13 16 / .85); padding: 0; color: var(--text); font-size: 16px; line-height: 1; }
 .composer-toolbar { grid-column: 1 / -1; min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 8px; }
-.mode-picker, .mode-picker label { display: flex; align-items: center; gap: 6px; width: max-content; }
-.mode-picker { color: var(--muted); font-size: 11px; }
+.mode-picker, .mode-picker label, .model-controls { display: flex; align-items: center; gap: 6px; }
+.mode-picker { flex: 1; min-width: 0; flex-wrap: wrap; color: var(--muted); font-size: 11px; }
+.model-controls { flex: 1 1 80px; min-width: 0; }
+.model-controls:has(select:not([hidden])) { flex-basis: 140px; }
+@media (max-width: 480px) {
+  .mode-picker label span { display: none; }
+}
+@media (max-width: 380px) {
+  .composer-toolbar { padding-left: 0; gap: 4px; }
+  .mode-picker, .model-controls { gap: 4px; }
+}
 .mode-picker select { max-width: 150px; border: 0; outline: none; background: transparent; color: var(--mode-color); font: inherit; font-weight: 700; cursor: pointer; }
 .mode-picker select:disabled { color: var(--muted); cursor: default; }
 .mode-picker option { background: var(--surface); color: var(--text); }
 .composer .mode-cycle { width: 24px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--mode-color); font-size: 15px; line-height: 1; }
 .composer .mode-cycle[hidden] { display: none; }
-.composer .model-picker-button { max-width: min(42vw, 210px); height: 26px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); padding: 0 8px; color: var(--text); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.composer .model-picker-button, .model-controls select { height: 26px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); padding: 0 8px; color: var(--text); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.composer .model-picker-button { min-width: 0; max-width: min(42vw, 210px); }
+.model-controls select { flex: none; max-width: min(50%, 140px); padding: 0 4px; }
+.model-controls select:focus-visible { outline: 2px solid var(--accent); }
 .composer .model-picker-button:disabled { color: var(--muted); opacity: .55; }
 .composer .model-picker-button.incompatible { border-color: #6b353b; color: var(--danger); }
 .composer textarea { min-width: 0; width: 100%; resize: none; max-height: 150px; min-height: 42px; border: 0; outline: none; background: transparent; color: var(--text); padding: 10px; }
