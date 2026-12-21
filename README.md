@@ -163,7 +163,13 @@ When synchronization is active:
 Pocket opens the sidebar on startup when no conversation is selected. Tap a tab or swipe across the tab strip. Pocket remembers your choice in this browser. The default is **Terminals** when a terminal is connected, otherwise **Sessions**.
 
 - **Terminals** shows one card per connected terminal. Choose the terminal you want Pocket to follow, even if several show the same conversation. Sort by path, recency, or status.
-- **Sessions** opens conversations independently of terminal navigation. Each server shows its 10 newest root sessions first. Use `Show more` or search all available root sessions by title or directory. Tap `+` beside a server to create a conversation in its default directory.
+- **Sessions** opens conversations independently of terminal navigation. Each server shows its 10 newest root sessions first. Use `Show more` or search all available root sessions by title or directory.
+
+The heading for each server shows its address and stays visible as you scroll. Tap the pencil to give a server a name such as `Coding` or `Chat`. Clear the name and save to return to the address. When several servers are connected, each terminal card also shows its server.
+
+Tap `+` beside a server to open **New session**. Check the server and working directory, then tap **Create session**. You can switch servers, pick a recent directory or enter an absolute path on that server. This leaves terminal navigation alone. To open the new session in a specific terminal, select the terminal and use **Recent sessions → New session**. That opens the same sheet with the server and directory fixed to that terminal.
+
+Pocket saves server names and the last directory used to create a session outside a terminal in this browser, keyed by server identity. A server that changes ports gets a new identity. When you're following a terminal, `+` on its server suggests that terminal's directory first.
 
 For example, open a coding terminal under **Terminals** to follow it from your phone. Then open a chat under **Sessions**. The header now shows a chat icon and the server name. Changing sessions on the PC leaves the chat open on your phone. Anyone viewing the same conversation still sees its messages.
 
@@ -175,7 +181,7 @@ From a conversation:
 - use the refresh button to refresh sessions, statuses, questions, and permissions for known servers
 - read green `idle`, yellow `working` or `retry`, red `blocked`, and gray `offline` status indicators
 - tap `N blocked` to cycle through conversations that need an answer. Each opens independently, and the toolbar counts a session once even if two terminals show it
-- use `Recent sessions` to switch or create a session. While independent, this lists the server's 10 newest root sessions and creates sessions in the current session's directory when available
+- use `Recent sessions` to switch or create a session. When browsing through **Sessions**, this lists the server's 10 newest root sessions
 - select an OpenCode mode in the composer; the selection is used for subsequent prompts
 - open the model picker to search connected providers and select a model for the current session and mode
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
