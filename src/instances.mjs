@@ -10,6 +10,11 @@ export function instanceIdForUrl(url) {
   return createHash("sha256").update(url).digest("hex").slice(0, 12)
 }
 
+function serverAddress(url) {
+  const endpoint = URL.parse(url)
+  return endpoint && ["http:", "https:"].includes(endpoint.protocol) ? endpoint.host : ""
+}
+
 export function activeSessionId(sessions, tui) {
   if (tui?.connected) return terminalRootId(tui, sessions)
   const topLevel = (Array.isArray(sessions) ? sessions : [])
@@ -97,6 +102,8 @@ export class InstanceManager extends EventEmitter {
     const instance = {
       id,
       url: normalizedUrl,
+      // The bridge endpoint can be a private relay. Only identify the original server.
+      address: serverAddress(normalizedUrl),
       source,
       sources: new Set([source]),
       serviceName: metadata.serviceName || "",
@@ -318,6 +325,7 @@ export class InstanceManager extends EventEmitter {
       const snapshot = instance.bridge.snapshot()
       instances.push({
         id: instance.id,
+        address: instance.address,
         source: instance.source,
         serviceName: instance.serviceName,
         connected: snapshot.connected,

@@ -210,7 +210,7 @@ body.changes-open { overflow: hidden; }
 .agent-drawer-content { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 6px 14px calc(18px + env(safe-area-inset-bottom)); }
 .agent-drawer-content .agent-list { padding: 0; }
 .server-sessions + .server-sessions { margin-top: 16px; }
-.server-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.server-heading { position: sticky; top: -6px; z-index: 1; background: var(--bg); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0 8px; }
 .server-heading h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .server-heading button { padding: 0; height: 40px; font-size: 22px; color: var(--accent); }
 .server-heading button:disabled { opacity: .5; cursor: default; }

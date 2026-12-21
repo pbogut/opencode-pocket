@@ -56,6 +56,7 @@ test("manager namespaces duplicate OpenCode identities by instance", async () =>
   const snapshot = manager.snapshot()
 
   assert.equal(snapshot.instances.length, 2)
+  assert.deepEqual(snapshot.instances.map((item) => item.address), ["127.0.0.1:4101", "127.0.0.1:4102"])
   assert.deepEqual(snapshot.instances.map((item) => item.activeSessionId), ["ses_shared", "ses_shared"])
   assert.deepEqual(new Set(snapshot.sessions.map((item) => item.instanceId)), new Set([first.id, second.id]))
   assert.deepEqual(new Set(snapshot.questions.map((item) => item.instanceId)), new Set([first.id, second.id]))
@@ -227,6 +228,15 @@ test("manager resets service expiry after reconnect and preserves configured ins
   manager.stop()
 })
 
+test("the browser address excludes credentials, path, query and fragment", async () => {
+  const manager = new InstanceManager({}, { Bridge: FakeBridge })
+  await manager.add("https://user:secret@example.com:8443/path?key=value#fragment", { source: "configured" })
+  const [server] = manager.snapshot().instances
+  assert.equal(server.address, "example.com:8443")
+  assert.equal(server.url, undefined)
+  manager.stop()
+})
+
 test("shared and standalone terminals keep independent routes and share one bridge per server", async () => {
   const selected = []
   const relays = ["first", "second", "standalone"].map((name) => Bun.serve({
@@ -246,6 +256,7 @@ test("shared and standalone terminals keep independent routes and share one brid
     assert.equal(manager.snapshot().instances.length, 2)
     assert.equal(manager.snapshot().sessions.length, 2)
     assert.equal(manager.snapshot().instances[0].terminals.length, 2)
+    assert.deepEqual(manager.snapshot().instances.map((item) => item.address), ["127.0.0.1:4701", "127.0.0.1:4702"])
     assert.equal(JSON.stringify(manager.snapshot()).includes("relayUrl"), false)
     assert.equal(JSON.stringify(manager.snapshot()).includes("private-token"), false)
     await assert.rejects(manager.selectSession(standalone.id, "ses_shared", "standalone"), { statusCode: 409 })

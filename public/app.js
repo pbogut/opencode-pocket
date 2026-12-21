@@ -970,11 +970,8 @@ function agentPath(instance) {
 }
 
 function instanceTitle(instance) {
-  if (instance?.serviceName) return instance.serviceName
-  if (instance?.source === "service") return "Local OpenCode"
-  if (instance?.source === "configured") return "Configured server"
-  if (instance?.source === "plugin") return `Standalone · ${instance.id.slice(0, 6)}`
-  return projectLabel(instance) || instance?.id || "OpenCode"
+  if (!instance) return "OpenCode"
+  return instance.serviceName || instance.address || `Server ${instance.id.slice(0, 6)}`
 }
 
 function agentStatus(instance) {
@@ -1065,7 +1062,9 @@ function renderNavigationCard(instance, session, status, details) {
 function renderAgentList(terminals) {
   if (!terminals.length) return `<div class="empty">No terminals connected.</div>`
   return `${renderAgentSort()}<div class="agent-list">${sortedAgentItems(terminals).map(({ instance, session, statusDetails }) =>
-    renderNavigationCard(instance, session, statusDetails, [instance.terminalLabel, instance.path?.directory || instanceTitle(instance)])
+    renderNavigationCard(instance, session, statusDetails, [
+      instance.terminalLabel, instance.path?.directory, state.snapshot.instances.length > 1 && instanceTitle(instance),
+    ])
   ).join("")}</div>`
 }
 
@@ -1940,7 +1939,7 @@ function updateConversation(session) {
   const tui = connectedTui(instance)
   const label = tui ? terminalName(instance, tui) : instanceTitle(instance)
   const meta = app.querySelector("[data-session-meta]")
-  meta.title = `${tui ? "Terminal" : "Server"}: ${label} · ${session.directory || session.id}`
+  meta.title = [tui && `Terminal: ${label}`, `Server: ${instanceTitle(instance)}`, session.directory || session.id].filter(Boolean).join(" · ")
   meta.innerHTML = `${tui ? TERMINAL_ICON : SESSION_ICON}<span class="context-label">${esc(label)}</span><span class="context-directory"><bdi dir="ltr">${esc(session.directory || session.id)}</bdi></span>`
   updateConversationUsage(session)
   const badge = app.querySelector("[data-session-status]")
