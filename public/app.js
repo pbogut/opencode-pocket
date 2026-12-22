@@ -97,7 +97,6 @@ const state = {
   attentionCollapsed: false,
   stopConfirmation: null,
   followMessages: true,
-  scrollingToLatest: false,
   scrollToLatestTimer: null,
   follow: initialFollow,
   directFollowInstanceId: initialRoute.sessionId && !initialFollow ? initialRoute.instanceId : "",
@@ -837,7 +836,7 @@ app.addEventListener("error", ({ target }) => {
 }, true)
 
 app.addEventListener("load", ({ target }) => {
-  if (!target.matches(".markdown img")) return
+  if (!target.matches(".markdown img, .message-image img")) return
   // An image inside an explicit Markdown link keeps its original destination.
   const link = target.closest("a:not(.image-link)")
   if (link) {
@@ -986,11 +985,19 @@ function isNearBottom() {
   return remaining <= BOTTOM_THRESHOLD
 }
 
+let lastScrollY = 0
+let latestScrollFrame = 0
+
 function scrollToLatest() {
+  if (latestScrollFrame) return
+  // The pending scroll supersedes any smooth jump to the old bottom.
+  cancelJumpToLatest()
   const sessionKey = conversationKey()
-  requestAnimationFrame(() => {
+  latestScrollFrame = requestAnimationFrame(() => {
+    latestScrollFrame = 0
     if (state.followMessages && conversationKey() === sessionKey) {
       window.scrollTo(0, document.documentElement.scrollHeight)
+      lastScrollY = window.scrollY
     }
   })
 }
@@ -998,27 +1005,30 @@ function scrollToLatest() {
 function updateScrollToLatestButton() {
   const button = app.querySelector("[data-scroll-latest]")
   if (!button) return
-  button.hidden = state.followMessages || state.scrollingToLatest || isNearBottom()
+  button.hidden = state.followMessages || isNearBottom()
 }
 
-function finishJumpToLatest() {
-  state.scrollingToLatest = false
-  state.followMessages = isNearBottom()
-  updateScrollToLatestButton()
+function cancelJumpToLatest() {
+  clearTimeout(state.scrollToLatestTimer)
+  state.scrollToLatestTimer = null
 }
 
 function scheduleJumpToLatestFinish(delay = 120) {
   clearTimeout(state.scrollToLatestTimer)
-  state.scrollToLatestTimer = setTimeout(finishJumpToLatest, delay)
+  state.scrollToLatestTimer = setTimeout(() => {
+    state.scrollToLatestTimer = null
+    state.followMessages = isNearBottom()
+    updateScrollToLatestButton()
+  }, delay)
 }
 
 function jumpToLatest() {
   state.followMessages = true
-  state.scrollingToLatest = true
   updateScrollToLatestButton()
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
   window.scrollTo({ top: document.documentElement.scrollHeight, behavior: reducedMotion ? "auto" : "smooth" })
-  scheduleJumpToLatestFinish(reducedMotion ? 0 : 1_000)
+  lastScrollY = window.scrollY
+  if (!reducedMotion) scheduleJumpToLatestFinish(1_000)
 }
 
 function questionId(q) { return q?.id || q?.requestID || q?.requestId || "" }
@@ -3771,8 +3781,10 @@ window.addEventListener("hashchange", () => {
   document.body.classList.remove("changes-open", "sessions-open", "agent-drawer-open", "model-open", "quick-messages-open")
   state.modelPickerOpen = false
   state.quickMessagesOpen = false
-  clearTimeout(state.scrollToLatestTimer)
-  state.scrollingToLatest = false
+  cancelJumpToLatest()
+  cancelAnimationFrame(latestScrollFrame)
+  latestScrollFrame = 0
+  lastScrollY = 0
   const wasConversation = Boolean(state.routeSessionId)
   const route = routeFromHash()
   state.routeInstanceId = route.instanceId
@@ -3830,12 +3842,17 @@ function scheduleStateRecovery() {
 }
 
 window.addEventListener("scroll", () => {
+  // Images can grow between scrollTo and its scroll event. A larger gap
+  // alone doesn't mean the reader scrolled up.
+  const movedUp = window.scrollY < lastScrollY
+  lastScrollY = window.scrollY
   if (!state.routeSessionId) return
-  if (state.scrollingToLatest) {
-    scheduleJumpToLatestFinish()
-    return
+  const nearBottom = isNearBottom()
+  if (state.scrollToLatestTimer) {
+    if (movedUp || nearBottom) cancelJumpToLatest()
+    else scheduleJumpToLatestFinish()
   }
-  state.followMessages = isNearBottom()
+  state.followMessages = nearBottom || (state.followMessages && !movedUp)
   updateScrollToLatestButton()
 }, { passive: true })
 
