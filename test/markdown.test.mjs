@@ -34,6 +34,46 @@ test("Markdown formats prose and leaves code examples literal", () => {
   assert.doesNotMatch(html, /<table>/)
 })
 
+test("Mermaid waits for the closing fence and preserves the escaped diagram source", () => {
+  const text = "````mermaid\nflowchart TD\n  A[<start>] --> B{Done?}\n  B -->|No| A\n"
+  const [message] = applyMessagePatch([{ info: { id: "m" }, parts: [{ id: "p", type: "text", text }] }],
+    { changes: [{ id: "m", append: [[0, "````\n\nMore text"]] }] })
+  for (const suffix of ["", "``", "```\n", "~~~~", "    ````", "````code"]) {
+    assert.doesNotMatch(renderMarkdown({ text: text + suffix }), /<figure/)
+  }
+  const html = renderMarkdown(message.parts[0])
+  assert.match(html, /<figure class="mermaid-diagram"><pre><code class="language-mermaid">/)
+  assert.match(html, /A\[&lt;start&gt;\] --&gt; B\{Done\?\}/)
+  assert.match(html, /<\/figure>\s*<p>More text<\/p>/)
+  assert.equal(markdownImagePath(message.parts[0], "start"), undefined)
+})
+
+test("only complete, nonempty Mermaid blocks within the size limit become diagrams", () => {
+  const text = [
+    "> ~~~Mermaid", "> sequenceDiagram", ">   A->>B: Ping", "> ~~~~", "",
+    "```mermaid", "stateDiagram-v2", "[*] --> Ready", "```", "",
+    "```js", "flowchart TD", "```", "```mermaid", "```", "",
+    "```mermaid", "A".repeat(50_001), "```",
+  ].join("\r\n")
+  const html = renderMarkdown({ text })
+  assert.equal(html.match(/<figure class="mermaid-diagram">/g)?.length, 2)
+  assert.equal(html.match(/<pre>/g)?.length, 5)
+})
+
+test("a streamed blockquote needs the closing delimiter, even after an empty quote marker", () => {
+  const text = "> ```mermaid\r\n> flowchart TD\r\n> A --> B\r\n> "
+  for (const suffix of ["", "`", "``", "    ```"]) {
+    assert.doesNotMatch(renderMarkdown({ text: text + suffix }), /<figure/)
+  }
+  assert.match(renderMarkdown({ text: text + "````  " }), /<figure class="mermaid-diagram">/)
+})
+
+test("Mermaid fences accept metadata after the language name", () => {
+  const text = 'mermaid title="Login flow"\nflowchart TD\n  A --> B\n```'
+  assert.match(renderMarkdown({ text: "```" + text }), /<figure class="mermaid-diagram">/)
+  assert.doesNotMatch(renderMarkdown({ text: "```other-" + text }), /<figure/)
+})
+
 test("streamed Markdown images use the instance, session and part, never the source path", () => {
   const base = "/api/instances/one/sessions/s/images"
   const text = "![Herdr sidebar preview](/tmp/alice/opencode/row/sidebar"

@@ -24,6 +24,18 @@ function imageKey(path) {
 // before emitting any href or src.
 markdown.validateLink = () => true
 const rules = markdown.renderer.rules
+const codeFence = rules.fence
+rules.fence = (tokens, index, options, env, renderer) => {
+  const code = codeFence(tokens, index, options, env, renderer)
+  const { info, content, map, markup } = tokens[index]
+  if (!/^\s*mermaid(?:\s|$)/i.test(info) || content.length > 50_000 || !content.trim()) return code
+  // Markdown-it accepts EOF as a fence end. Both delimiters must be outside
+  // the content, and an empty final quote marker can also occupy a line.
+  if (!content.endsWith("\n") || map[1] - map[0] !== content.split("\n").length + 1) return code
+  env.lines ??= env.source.split(/\r\n?|\n/)
+  if (!env.lines[map[1] - 1].trimEnd().endsWith(markup)) return code
+  return `<figure class="mermaid-diagram">${code}</figure>\n`
+}
 rules.link_open = (tokens, index, options, env, renderer) => {
   const href = tokens[index].attrGet("href")
   if (!webLink(href)) {
@@ -70,7 +82,7 @@ function render(part, base) {
   const cached = rendered.get(part)
   if (cached && cached.base === base) return cached
   const images = new Map()
-  const html = markdown.render(part.text, { base, images })
+  const html = markdown.render(part.text, { base, images, source: part.text })
   const result = { base, images, html }
   rendered.set(part, result)
   return result

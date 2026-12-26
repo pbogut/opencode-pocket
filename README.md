@@ -9,6 +9,7 @@ Current features:
 - shows working, retry, idle, blocked, and offline states in the toolbar summary and sidebar
 - receives live conversation updates and shows history, reasoning, tool details, and diffs
 - renders Markdown in streaming assistant replies, with horizontal scrolling for wide tables and code blocks
+- draws fenced `mermaid` diagrams in assistant replies once the closing fence arrives. Rendering runs locally and follows your device's color preference. Invalid or oversized diagrams stay visible as code.
 - answers typed forms and permission requests
 - sends follow-up prompts and aborts running sessions
 - creates and switches sessions, with optional OpenCode TUI synchronization

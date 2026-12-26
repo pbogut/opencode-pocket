@@ -135,6 +135,13 @@ button { color: inherit; }
 .markdown a { color: var(--accent); text-underline-offset: .15em; }
 .markdown img { max-width: 100%; max-height: min(65vh, 520px); height: auto; vertical-align: middle; border-radius: 9px; }
 .markdown .image-link { cursor: zoom-in; }
+.mermaid-diagram { margin: .75em 0; }
+.mermaid-diagram:has(img) { background: #fff; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+.mermaid-diagram:has(img) pre { display: none; }
+.markdown .mermaid-diagram img { display: block; max-height: none; margin-inline: auto; }
+@media (prefers-color-scheme: dark) {
+  .mermaid-diagram:has(img) { background: var(--bg); }
+}
 .markdown blockquote { border-left: 3px solid var(--line); padding-left: .85em; color: #c0c7d4; }
 .markdown hr { border: 0; border-top: 1px solid var(--line); }
 .markdown code { font: .9em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }

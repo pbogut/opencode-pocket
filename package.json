@@ -28,6 +28,7 @@
   "dependencies": {
     "dotenv": "^17.4.2",
     "markdown-it": "^15.2.0",
+    "mermaid": "13.0.0",
     "web-push": "^3.6.7"
   }
 }

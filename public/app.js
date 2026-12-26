@@ -1,5 +1,6 @@
 import { completionId, completionTag, isVisibleSession } from "./notification-state.js"
 import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
+import { renderDiagrams } from "./diagrams.js"
 import { applyMessagePatch, applyStatePatch, createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
 import { renderMarkdown } from "./markdown.js"
 import { activitySummary, messageRows, shellInput } from "./message-groups.js"
@@ -831,6 +832,7 @@ function renderReply(part) {
 
 app.addEventListener("error", ({ target }) => {
   if (!target.matches(".markdown img")) return
+  if (target.closest(".mermaid-diagram")) return target.remove()
   const preview = target.closest(".image-link") || target
   preview.replaceWith(document.createTextNode(target.alt))
 }, true)
@@ -881,16 +883,18 @@ function renderChangesDrawer() {
 // Keep a reader's place in wide tables and code when more text arrives.
 function replaceMessageHtml(container, html) {
   const blocks = ".table-scroll, pre"
-  const offsets = new Map()
-  const parts = container.matches(".markdown") ? [container] : container.querySelectorAll(".markdown")
-  for (const part of parts) {
+  const saved = new Map()
+  const parts = () => container.matches(".markdown") ? [container] : container.querySelectorAll(".markdown")
+  for (const part of parts()) {
     const positions = Array.from(part.querySelectorAll(blocks), (block) => block.scrollLeft)
-    if (positions.some(Boolean)) offsets.set(part.dataset.textPart, positions)
+    const diagrams = part.querySelectorAll(".mermaid-diagram")
+    if (positions.some(Boolean) || diagrams.length) saved.set(part.dataset.textPart, { positions, diagrams })
   }
   container.innerHTML = html
-  for (const [id, positions] of offsets) {
-    const part = container.matches(".markdown") ? container : container.querySelector(`[data-text-part="${CSS.escape(id)}"]`)
-    part?.querySelectorAll(blocks).forEach((block, i) => { if (positions[i]) block.scrollLeft = positions[i] })
+  for (const part of parts()) {
+    const { positions, diagrams } = saved.get(part.dataset.textPart) || {}
+    renderDiagrams(part, diagrams)
+    if (positions) part.querySelectorAll(blocks).forEach((block, i) => { if (positions[i]) block.scrollLeft = positions[i] })
   }
 }
 
