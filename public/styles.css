@@ -136,12 +136,25 @@ button { color: inherit; }
 .markdown img { max-width: 100%; max-height: min(65vh, 520px); height: auto; vertical-align: middle; border-radius: 9px; }
 .markdown .image-link { cursor: zoom-in; }
 .mermaid-diagram { margin: .75em 0; }
-.mermaid-diagram:has(img) { background: #fff; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
-.mermaid-diagram:has(img) pre { display: none; }
+.diagram-preview { display: block; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 10px; cursor: zoom-in; }
+.diagram-preview::after { content: "Expand diagram"; display: block; padding-top: 5px; font-size: 12px; }
+.diagram-preview, .diagram-stage { background: white; color: #515a6b; }
+:is(.diagram-preview, .diagram-stage):has(img[data-dark]) { background: var(--bg); color: var(--muted); }
+.diagram-preview + pre { display: none; }
 .markdown .mermaid-diagram img { display: block; max-height: none; margin-inline: auto; }
-@media (prefers-color-scheme: dark) {
-  .mermaid-diagram:has(img) { background: var(--bg); }
-}
+body:has(.diagram-viewer[open]) { overflow: hidden; }
+.diagram-viewer { width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border: 0; background: var(--bg); color: var(--text); }
+.diagram-viewer[open] { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+.diagram-tools { display: flex; justify-content: space-between; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); }
+.diagram-tools div:not([hidden]) { display: flex; gap: 5px; }
+.diagram-tools button { min-width: 44px; height: 44px; padding: 0 10px; font-size: 14px; touch-action: manipulation; }
+.diagram-tools :is([data-in], [data-out]) { font-size: 20px; }
+.diagram-stage, .diagram-viewer pre { grid-area: 2 / 1; overflow: auto; overscroll-behavior: contain; }
+.diagram-stage { display: flex; container-type: size; touch-action: none; user-select: none; cursor: grab; overflow-anchor: none; }
+.diagram-stage:active { cursor: grabbing; }
+.diagram-stage img { flex: none; margin: auto; pointer-events: none; width: calc(min(100cqw, 100cqh * var(--aspect), var(--limit)) * var(--zoom, 1)); height: auto; }
+.diagram-viewer pre { padding: 16px; margin: 0; font-size: 14px; line-height: 1.5; tab-size: 4; }
+.diagram-viewer:has(pre:not([hidden])) .diagram-stage { visibility: hidden; }
 .markdown blockquote { border-left: 3px solid var(--line); padding-left: .85em; color: #c0c7d4; }
 .markdown hr { border: 0; border-top: 1px solid var(--line); }
 .markdown code { font: .9em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }

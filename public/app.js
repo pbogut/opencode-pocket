@@ -1,6 +1,6 @@
 import { completionId, completionTag, isVisibleSession } from "./notification-state.js"
 import { normalizeAgentSort, sortAgentItems } from "./agent-sort.js"
-import { renderDiagrams } from "./diagrams.js"
+import { openDiagram, renderDiagrams } from "./diagrams.js"
 import { applyMessagePatch, applyStatePatch, createEventStream, createLatestRequest, indexSessions, sessionKey } from "./event-stream.js"
 import { renderMarkdown } from "./markdown.js"
 import { activitySummary, messageRows, shellInput } from "./message-groups.js"
@@ -832,7 +832,8 @@ function renderReply(part) {
 
 app.addEventListener("error", ({ target }) => {
   if (!target.matches(".markdown img")) return
-  if (target.closest(".mermaid-diagram")) return target.remove()
+  const diagram = target.closest(".diagram-preview")
+  if (diagram) return diagram.remove()
   const preview = target.closest(".image-link") || target
   preview.replaceWith(document.createTextNode(target.alt))
 }, true)
@@ -3338,6 +3339,10 @@ app.addEventListener("click", async (event) => {
     return
   }
 
+  if (target.matches(".diagram-preview")) {
+    openDiagram(view, target.closest(".mermaid-diagram"))
+    return
+  }
   if (target.hasAttribute("data-cancel-dialog")) {
     target.closest("dialog").close()
     return

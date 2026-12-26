@@ -2,6 +2,7 @@ import markdownIt from "markdown-it/browser" with { type: "file" }
 import mermaid from "mermaid/dist/mermaid.min.js" with { type: "file" }
 import agentSort from "../public/agent-sort.js" with { type: "file" }
 import app from "../public/app.js" with { type: "file" }
+import diagramViewer from "../public/diagram-viewer.js" with { type: "file" }
 import diagrams from "../public/diagrams.js" with { type: "file" }
 import dictationWorklet from "../public/dictation-worklet.js" with { type: "file" }
 import eventStream from "../public/event-stream.js" with { type: "file" }
@@ -24,6 +25,7 @@ import terminalState from "../public/terminal-state.js" with { type: "file" }
 export const publicAssets = new Map([
   ["agent-sort.js", agentSort],
   ["app.js", app],
+  ["diagram-viewer.js", diagramViewer],
   ["diagrams.js", diagrams],
   ["dictation-worklet.js", dictationWorklet],
   ["event-stream.js", eventStream],

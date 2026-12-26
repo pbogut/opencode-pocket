@@ -47,7 +47,7 @@ try {
 
   const assets = [
     "/", "/index.html", "/styles.css", "/app.js", "/agent-sort.js", "/event-stream.js", "/model-state.js",
-    "/diagrams.js", "/dictation-worklet.js", "/hex-dictation.js", "/markdown.js", "/markdown-it.mjs", "/message-groups.js",
+    "/diagram-viewer.js", "/diagrams.js", "/dictation-worklet.js", "/hex-dictation.js", "/markdown.js", "/markdown-it.mjs", "/message-groups.js",
     "/mermaid-worker.js", "/mermaid.min.js",
     "/notification-state.js", "/permission-state.js", "/quick-message-state.js", "/terminal-state.js", "/sw.js",
     "/manifest.webmanifest", "/icon.svg",

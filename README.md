@@ -204,6 +204,7 @@ From a conversation:
 - open conversation actions to see the latest completed response's context usage and the session's cumulative cost
 - attach images from the picker or paste screenshots into the composer; remove unwanted previews before sending
 - tap an image in a Markdown reply to open it at full size
+- tap a Mermaid diagram to expand it. Pinch or use `+` and `−` to zoom, drag to pan, and tap `Fit` to see the whole diagram. Tap `Source` to read the code and `Diagram` to return to the same view
 - assistant activity starts collapsed. The summary counts actions and distinct files changed. A spinner marks the current tool or `Thinking`. Tap the summary to see each action, then tap `Changes` for file diffs or a command for its options and output. Commands you type with `!` and errors stay visible
 - open the changes view to inspect changed turns and load file diffs on demand
 - tap the microphone to dictate and tap again to finish
