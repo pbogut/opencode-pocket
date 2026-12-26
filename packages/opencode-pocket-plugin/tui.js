@@ -91,6 +91,8 @@ async function setup(api) {
     return { ...state, ...terminalInfo, instanceNonce: identity.nonce, sequence: identity.sequence, pluginVersion: PLUGIN_VERSION }
   }
 
+  const directory = () => api.location?.directory || api.data.location.default().directory
+
   const request = async (target, method, body, timeoutMs) => {
     const controller = new AbortController()
     target.activeController = controller
@@ -120,7 +122,7 @@ async function setup(api) {
         if (!token) throw new Error("Pocket plugin token is empty")
         while (!disposed && target.queue.length > 0) {
           const item = target.queue[0]
-          await request(target, "POST", { serverUrl, relayUrl: relay.url, directory: api.location?.directory || api.data.location.default().directory, ...item }, 2_000)
+          await request(target, "POST", { serverUrl, relayUrl: relay.url, directory: directory(), ...item }, 2_000)
           if (target.queue[0] === item) target.queue.shift()
         }
       } catch {
@@ -174,7 +176,7 @@ async function setup(api) {
         token = nextToken
         if (serverUrl && process.env.HC_TERMINAL_ID && Date.now() >= labelRefreshAt) {
           labelRefreshAt = Date.now() + 60_000
-          terminalInfo = await herdrTerminal(process.env.HC_TERMINAL_ID)
+          terminalInfo = await herdrTerminal(process.env.HC_TERMINAL_ID, { directory: directory() })
         }
       } catch {
         serverUrl = undefined

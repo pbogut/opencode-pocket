@@ -120,6 +120,25 @@ function worktreeParent(space, byId) {
   return parent
 }
 
+// A deleted child can leave an integration tab running in the parent.
+// The plugin can still verify the checkout after the sidebar row disappears.
+function placeIntegrationTabs(spaces) {
+  for (const space of spaces) {
+    const { herdr, terminals } = space
+    if (herdr.tabName !== "oc-integrate" || !herdr.projectId || herdr.parentSpaceId) continue
+    if (herdr.projectName && !herdr.childName) continue
+    const { directory } = terminals[0].tui
+    if (!directory || !terminals.every(({ tui }) => tui.herdr.tabName === "oc-integrate" && tui.directory === directory)) continue
+    const matches = spaces.filter((target) => target.project && target.herdr.projectId === herdr.projectId
+      && (!herdr.projectName || target.name === herdr.projectName)
+      && target.terminals.some(({ tui }) => tui.directory === directory && tui.herdr.tabName !== "oc-integrate"))
+    if (matches.length === 1) {
+      matches[0].terminals.push(...terminals)
+      space.terminals = []
+    }
+  }
+}
+
 function projectTree(key, spaces) {
   const byId = new Map(spaces.map((space) => [space.herdr.spaceId, space]))
   const roots = []
@@ -181,8 +200,10 @@ export function terminalSpaces(terminals) {
     spaces.get(herdr.spaceId).push(card)
   }
   const groups = [...spaces.values()].map(terminalSpace).sort((a, b) => a.order - b.order || byName.compare(a.name, b.name))
+  placeIntegrationTabs(groups)
   const projects = new Map()
   for (const group of groups) {
+    if (!group.terminals.length) continue
     const { projectId } = group.herdr
     const key = projectId && group.project ? `project:${projectId}` : group.key
     if (!projects.has(key)) projects.set(key, [])

@@ -142,6 +142,59 @@ test("registered children stay nested when the parent has no visible branch", ()
   assert.equal(parent.count, 2)
 })
 
+test("a surviving integration tab joins the unique live parent checkout without changing its terminal identity", () => {
+  const parent = spaceCard("main", "", { tabName: "oc-3", tabOrder: 2, spaceName: "Pocket" })
+  const child = spaceCard("child", "main--review", { childName: "review", parentSpaceId: "main" })
+  const integration = spaceCard("removed", "main--old", { tabName: "oc-integrate", childName: "old", tabOrder: 0 })
+  const terminals = [parent, integration, child].map(({ tui }, index) => ({
+    ...tui, connected: true, instanceNonce: `t${index}`, directory: index === 2 ? "/review" : "/main",
+  }))
+  const cards = terminalCards([{ id: "server", terminals }], [])
+  const groups = terminalSpaces(cards)
+  assert.equal(groups.length, 1)
+  assert.equal(groups[0].name, "Pocket")
+  assert.equal(groups[0].count, 3)
+  assert.deepEqual(groups[0].terminals.map((card) => card.terminalId), ["t0", "t1"])
+  assert.equal(groups[0].children[0].name, "review")
+  assert.equal(cards[1].tui.herdr.spaceId, "removed")
+  const standalone = { ...cards[1], id: "standalone" }
+  const [combined] = terminalSpaces([standalone, cards[0]])
+  assert.deepEqual(combined.terminals, [cards[0], standalone])
+  assert.equal(combined.terminals[1].id, "standalone")
+  delete standalone.tui.herdr.projectName
+  delete standalone.tui.herdr.childName
+  const withoutRow = terminalSpaces([standalone, cards[0]])
+  assert.equal(withoutRow.length, 1)
+  assert.equal(withoutRow[0].name, "Pocket")
+  assert.deepEqual(withoutRow[0].terminals, [cards[0], standalone])
+})
+
+test("integration recovery leaves ambiguous, unrelated and still linked spaces alone", () => {
+  const card = (space, metadata = {}, directory = "/main", id = "server") => {
+    const item = spaceCard(space, "main", metadata)
+    return { id, tui: { ...item.tui, directory } }
+  }
+  const orphan = { tabName: "oc-integrate", childName: "old" }
+  const parent = card("parent")
+  const integration = card("old", orphan)
+  for (const other of [
+    card("old", orphan, "/elsewhere"),
+    card("old", { ...orphan, childName: undefined }),
+    card("old", { ...orphan, tabName: "oc-1" }),
+    card("old", { ...orphan, parentSpaceId: "child" }),
+    card("old", { ...orphan, projectName: "Different" }),
+  ]) assert.equal(terminalSpaces([parent, other])[0].children.length, 2)
+  for (const projectId of [undefined, "unrelated"]) {
+    assert.equal(terminalSpaces([parent, card("old", { ...orphan, projectId })]).length, 2)
+  }
+  const mixed = terminalSpaces([parent, integration, card("old")])[0]
+  assert.equal(mixed.children.length, 2)
+  assert.equal(mixed.count, 3)
+  assert.equal(terminalSpaces([parent, integration, card("another")])[0].children.length, 3)
+  const linked = card("child", { tabName: "oc-integrate", childName: "review", parentSpaceId: "parent" })
+  assert.equal(terminalSpaces([parent, linked])[0].children[0].terminals[0], linked)
+})
+
 test("stale and circular worktree links never hide terminals", () => {
   const cards = [
     spaceCard("a", "child-a", { parentSpaceId: "b", childName: "A" }),

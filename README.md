@@ -172,6 +172,8 @@ Tap a tab or swipe across the tab strip. Pocket remembers your choice in this br
 
 With `pbogut-spaces`, the Terminals tab shows a single branch beside the project name and groups multiple branches under a project heading. Registered child worktrees nest under their parent when both have connected terminals. Pocket drops leading dates like `2026-10-15-` from branch labels. Hover over the heading to see the full branch name.
 
+If Herdr hasn't saved a child space's link yet, Pocket checks the registered worktree folder, Git repository and branch before nesting it. If only `oc-integrate` remains in a former child space, Pocket shows it alongside the terminals for its current checkout. This requires a single matching space with the same Git repository and OpenCode directory. Saved project names must also agree.
+
 In the Sessions tab, each heading shows the number of root sessions on that server. Expand it to see the 10 most recent, then use `Show more` for older sessions. Searching by title or directory reveals matches across all servers, including collapsed ones. Clear the search to restore your layout.
 
 Tap the archive icon beside a session or choose **⋮ → Archive session** in a conversation. Check the title and server, then confirm. OpenCode keeps the messages. An open conversation stays open, including when you follow a terminal.
